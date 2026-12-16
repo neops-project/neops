@@ -1,0 +1,491 @@
+.\" Manual page of neops. Preview:  man -l man/neops.1
+.\" A test in src/main.rs checks that every option of --help is listed here.
+.TH NEOPS 1 "2026-12-16" "neops 0.1.0" "User Commands"
+.
+.SH NAME
+neops \- a modern ps: process list, task manager and a live 3D view of the system
+.
+.SH SYNOPSIS
+.B neops
+.RB [ \-e | \-A | \-\-all ]
+.RB [ \-s | \-\-sort
+.IR KEY ]
+.RB [ \-\-tree ]
+.RB [ \-\-compact ]
+.RB [ \-\-no\-color ]
+.br
+.B neops
+.BR \-\-live | \-\-web
+.RB [ \-\-tree ]
+.RB [ \-\-no\-mouse ]
+.RB [ \-\-no\-color ]
+.br
+.B neops \-\-serve
+.RB [ \-\-port
+.IR PORT ]
+.br
+.B neops \-\-web\-check
+.br
+.B neops
+.BR \-h | \-\-help
+.
+.SH DESCRIPTION
+.B neops
+shows the processes of a Linux system. It can be used in four ways:
+.TP
+.B the list
+Without options it prints your processes on the current terminal, like
+.BR ps (1),
+with bars and, above them, a small dashboard.
+.TP
+.B the task manager
+.B \-\-live
+opens a full\-screen view with six tabs, from a process table to a map of the
+whole system.
+.TP
+.B the live web
+.B \-\-web
+draws the machine as an animated graph in the terminal.
+.TP
+.B the city
+.B \-\-serve
+starts a small web server that shows the machine as a 3D city in a browser,
+with an inspector for single processes and an interactive tutorial on how the
+system works.
+.PP
+.B neops
+reads what it shows from
+.I /proc
+and
+.IR /sys .
+It can be run by any user. Run with
+.BR sudo (8),
+it can see more; see
+.BR "ROOT MODE" .
+.
+.SH OPTIONS
+.TP
+.BR \-e ", " \-A ", " \-\-all
+Show all processes, not only your own on this terminal. The task manager and the
+live web always start with all processes.
+.TP
+.BR \-s ", " \-\-sort " \fIKEY\fR"
+Sort by
+.B pid
+(default),
+.B cpu
+or
+.BR mem .
+The task manager sorts by CPU usage unless told otherwise.
+.TP
+.BR \-\-tree ", " \-\-forest
+Show processes as a tree, children below their parent.
+.TP
+.B \-\-live
+Start the interactive task manager. See
+.BR "TASK MANAGER" .
+.TP
+.B \-\-web
+Like
+.BR \-\-live ,
+starting in the live web. See
+.BR "LIVE WEB" .
+.TP
+.B \-\-web\-check
+Try each source the live web and the city can watch, print which of them work,
+and exit. Useful with
+.BR sudo (8).
+.TP
+.B \-\-serve
+Serve the city to a web browser. Prints the address to open and runs until
+interrupted with Ctrl+C. See
+.BR "THE CITY" .
+.TP
+.BI "\-\-port " PORT
+The port for
+.BR \-\-serve ,
+from 1 to 65535. The default is 7420.
+.TP
+.B \-\-no\-mouse
+In the task manager, leave the mouse to the terminal, so that text can be
+selected without holding Shift.
+.TP
+.B \-\-compact
+Leave out the dashboard with the diagrams.
+.TP
+.B \-\-no\-color
+Do not use colors.
+.TP
+.BR \-h ", " \-\-help
+Print a short help and exit.
+.
+.SH OUTPUT
+The list has these columns:
+.TP
+.B PID
+Number of the process.
+.TP
+.B USER
+Who it runs as.
+.TP
+.B STATE
+Running, sleeping, waiting for the drive, stopped or zombie.
+.TP
+.B CPU %
+Processor time divided by the lifetime of the process, as in
+.BR ps (1).
+In the task manager it is the use since the last refresh, where 100 is one full
+core.
+.TP
+.B MEMORY
+Resident memory. The bar is relative to the largest process shown.
+.TP
+.B TIME
+Processor time used so far.
+.TP
+.B NI
+Niceness, from \-20 to 19.
+.TP
+.B TTY
+Terminal, if it has one.
+.TP
+.B COMMAND
+The command line.
+.PP
+On a narrow terminal the
+.B TTY
+column is dropped first, then
+.BR TIME ,
+then the small bars. When the output goes to a pipe, the list is plain columns
+without colors, frame or dashboard.
+.PP
+The dashboard appears in terminals at least 72 columns wide. Its
+.B pressure
+bars show the share of the last ten seconds in which some task had to wait for
+processor, memory or drive
+.RI ( /proc/pressure ).
+.
+.SH TASK MANAGER
+The tabs are
+.BR Processes ,
+.BR Graph " (parent, siblings and children as connected boxes),"
+.BR "Memory map" " (a treemap of memory or processor use),"
+.BR Performance ", " System " (a map of programs, kernel and hardware, with findings)"
+and
+.BR Web .
+Press
+.B ?
+inside for the list of keys.
+.PP
+Enter goes into what is selected and Escape goes back the way you came. Each tab
+keeps its own path.
+.TP
+.BR Enter ", " Right
+Go into what is selected.
+.TP
+.BR Escape ", " Left ", " Backspace
+Go back. A right click does the same.
+.TP
+.BR 1 \- 6 ", " Tab
+Switch tabs. The number of the current tab returns to its top.
+.TP
+.BR arrows ", " PageUp ", " PageDown ", " Home ", " End
+Move around.
+.TP
+.B /
+Search by name, command, user or PID.
+.TP
+.B g
+Family graph of the selected process.
+.TP
+.B v
+Address space of the selected process.
+.TP
+.B e
+Explain the selection (System tab).
+.TP
+.BR k ", " K
+End the selected process with SIGTERM, or with SIGKILL.
+.TP
+.B s
+Choose another signal.
+.TP
+.B z
+Freeze or resume the selected process.
+.TP
+.B n
+Change its priority.
+.TP
+.BR c ", " m ", " p
+Sort by processor, memory or PID.
+.TP
+.B t
+Table or tree.
+.TP
+.B a
+All processes, or those of this terminal.
+.TP
+.B d
+Show or hide the diagrams.
+.TP
+.BR space ", " + ", " \-
+Pause, refresh faster or slower.
+.TP
+.BR q ", " Ctrl+C
+Quit.
+.PP
+Every signal asks for confirmation and only
+.B y
+sends it. Before acting,
+.B neops
+checks that the PID still belongs to the same process. A click selects and a
+second click goes in; the wheel moves through lists.
+.
+.SH LIVE WEB
+Every program is a node, linked to the one that started it. The processor cores
+are in the middle, files on the left, other computers on the right. Dots move
+along the lines when data is read, written, sent or received, or a core works
+for a program.
+.TP
+.BR wheel ", " + ", " \-
+Zoom.
+.TP
+.BR drag ", " Shift+arrows
+Pan.
+.TP
+.BR 0 ", " Home
+Show everything again.
+.TP
+.B o
+Zoom in on the selected node.
+.TP
+.BR p ", " u
+Pin the selected node in place; release all pinned nodes.
+.TP
+.BR f ", " w ", " c
+Switch files, network and processor on or off.
+.TP
+.BR i ", " l
+Show idle programs; show every pipe and socket between programs.
+.TP
+.B space
+Freeze the picture, which can still be explored.
+.
+.SH THE CITY
+.B neops \-\-serve
+prints an address such as
+.IR http://127.0.0.1:7420/#... .
+Open it in a browser with WebGL. Programs are buildings in four districts
+(system services, kernel threads, applications, desktop session); height stands
+for memory, light and warm colors for processor use. The processors, memory,
+drives, network cards, file systems and other computers stand around them.
+.TP
+.BR drag ", " "right drag" ", " wheel
+Turn, move, zoom. A click shows details, a double click flies there.
+.TP
+.BR 0 ", " T
+The whole city; the view from above.
+.TP
+.BR 1 ", " 2 ", " 3
+Show little (calm), more (normal) or everything.
+.TP
+.B D
+Switch single things on or off.
+.TP
+.B V
+Change the look: normal, thermal, night vision, old screen.
+.TP
+.B /
+Search for a name, PID, file, address or
+.IR :port .
+.TP
+.B F
+Follow the selected program.
+.TP
+.B I
+Inspect the selected program.
+.TP
+.B P
+Hide or show all panels.
+.TP
+.B L
+Open or close the tutorial.
+.TP
+.B space
+Pause, or play the past.
+.PP
+The graph at the bottom shows the last minutes; click in it to see them again.
+The server keeps 15 minutes, at most 96\ MB, in memory and writes nothing to
+disk.
+.SS Panels
+Every panel can be folded
+.RB ( \(en )
+or closed
+.RB ( \(mu ),
+and opened again under
+.BR panels .
+Their edges can be dragged, and a double click on an edge gives the usual size.
+The browser remembers the arrangement.
+.SS Inspector
+Five pages about one process:
+.TP
+.B what it does
+Its threads and what each waits for, what it holds open, and what changes. In
+root mode every file, connection and signal is shown as it happens.
+.TP
+.B memory
+What is in RAM, by kind: code, libraries, heap, stacks and more.
+.TP
+.B relations
+Who started whom, and which programs and addresses it exchanges data with.
+.TP
+.B permissions
+User, special rights, isolation, limits and the names of the environment
+variables.
+.TP
+.B processor time
+A flame graph, sampled with
+.BR perf_event_open (2).
+.PP
+.BR 1 \- 5
+switch pages,
+.B Backspace
+goes back,
+.B space
+pauses and
+.B Escape
+returns to the city.
+.SS Tutorial
+Seventeen chapters on processes, scheduling, threads, locks, deadlock, system
+calls, files, pipes, memory, paging, the network and permissions, with
+simulators and tasks to try in a terminal. The guide notices when a task has
+been done.
+.B neops
+itself runs nothing for you.
+.
+.SH ROOT MODE
+Without root,
+.B neops
+sees your own processes in full and others only from outside. With
+.BR sudo (8)
+it also sees:
+.IP \(bu 2
+files, connections and address spaces of every process;
+.IP \(bu 2
+every file access, through
+.BR fanotify (7);
+.IP \(bu 2
+signals and short\-lived processes, through kernel tracing in a private instance
+under
+.IR /sys/kernel/tracing/instances ,
+which is removed when
+.B neops
+ends;
+.IP \(bu 2
+kernel messages and processor power.
+.PP
+These sources only observe. No program is held up or stopped.
+.
+.SH SECURITY
+The city shows command lines, file names and connections. Therefore:
+.IP \(bu 2
+the server listens on 127.0.0.1 only;
+.IP \(bu 2
+all readings need the key that is part of the printed address and changes at
+every start;
+.IP \(bu 2
+requests for another host name, or from another web page, are refused;
+.IP \(bu 2
+nothing can be ended or changed from the browser.
+.PP
+Anyone who has the address can read what the page shows, in root mode the whole
+system. Do not pass it on. To look from another device, use a tunnel:
+.PP
+.RS
+.EX
+ssh \-L 7420:127.0.0.1:7420 user@machine
+.EE
+.RE
+.
+.SH ENVIRONMENT
+.TP
+.B NO_COLOR
+If set, no colors are used.
+.TP
+.B SUDO_UID
+Set by
+.BR sudo (8).
+In root mode it tells whose programs count as yours.
+.
+.SH FILES
+.TP
+.IR /proc ", " /sys
+Where the readings come from.
+.TP
+.I /sys/kernel/tracing/instances
+Root mode: a private tracing instance while
+.B neops
+runs.
+.PP
+.B neops
+has no configuration files. The browser keeps the choices made in the city.
+.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+Something failed, such as a port that is already in use.
+.TP
+.B 2
+Wrong usage.
+.
+.SH EXAMPLES
+All processes, the busiest first:
+.PP
+.RS
+.EX
+neops \-\-all \-\-sort cpu
+.EE
+.RE
+.PP
+The process tree:
+.PP
+.RS
+.EX
+neops \-\-all \-\-tree
+.EE
+.RE
+.PP
+The task manager:
+.PP
+.RS
+.EX
+neops \-\-live
+.EE
+.RE
+.PP
+The city with everything visible, on another port:
+.PP
+.RS
+.EX
+sudo neops \-\-serve \-\-port 8000
+.EE
+.RE
+.
+.SH LIMITATIONS
+Linux only. Most options of
+.BR ps (1)
+are missing, such as selecting by PID or user, choosing columns and listing
+threads. UDP traffic and Unix sockets are not counted by the live web. Flame
+graphs of scripts show the interpreter, not the functions of the script.
+.
+.SH SEE ALSO
+.BR ps (1),
+.BR top (1),
+.BR htop (1),
+.BR lsof (8),
+.BR strace (1),
+.BR perf (1),
+.BR proc (5)

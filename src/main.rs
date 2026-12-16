@@ -249,3 +249,30 @@ fn main() -> ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The words that look like options, such as `-e` or `--sort`.
+    fn options(text: &str) -> Vec<&str> {
+        text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .filter(|word| word.len() > 1 && word.starts_with('-'))
+            .collect()
+    }
+
+    /// The man page must not fall behind the program.
+    #[test]
+    fn man_page_lists_every_option() {
+        // Without the changes of font, and with plain dashes.
+        let mut page = include_str!("../man/neops.1").to_string();
+        for font in ["\\fB", "\\fI", "\\fR", "\\fP"] {
+            page = page.replace(font, " ");
+        }
+        let page = page.replace("\\-", "-");
+        let listed = options(&page);
+        for option in options(HELP) {
+            assert!(listed.contains(&option), "{option} is not in man/neops.1");
+        }
+    }
+}

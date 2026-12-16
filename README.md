@@ -1,383 +1,171 @@
-# neops
-
-A small prototype of a modern `ps`, written in Rust. Linux only, no external crates.
-
-## Build and run
-
-    cargo run -- --all
-    cargo run -- --all --sort mem
-    cargo run -- --all --tree
-    cargo run -- --live
-    cargo run -- --live --tree
-    cargo test
-
-## Options
-
-| Option              | Meaning                                  |
-|---------------------|------------------------------------------|
-| (none)              | your processes on the current terminal   |
-| `-e`, `-A`, `--all` | all processes                            |
-| `-s`, `--sort KEY`  | sort by `pid` (default), `cpu` or `mem`  |
-| `--tree`, `--forest`| show the process tree                    |
-| `--live`            | full-screen view, refreshes every second |
-| `--serve`           | the machine as a 3D city in a browser    |
-| `--port PORT`       | port for `--serve` (default 7420)        |
-| `--compact`         | leave out the dashboard                  |
-| `--no-color`        | disable colors (`NO_COLOR` works too)    |
-| `-h`, `--help`      | show help                                |
-
-## Task manager
-
-`--live` opens a full-screen task manager with six views:
-
-| View          | What it shows                                                  |
-|---------------|----------------------------------------------------------------|
-| 1 Processes   | dashboard, list or tree, search and detail panel               |
-| 2 Graph       | parent, siblings and children of a process as connected boxes  |
-| 3 Memory map  | treemap of the memory (or CPU) used by each program            |
-| 4 Performance | CPU, cores, memory, network and disk over time                 |
-| 5 System      | zoomable map of programs, kernel and hardware, with findings   |
-| 6 Web         | the whole machine as an animated graph of what is happening    |
-
-It starts with all processes. Press `?` inside for this list:
-
-### Getting around
-
-The same rules apply everywhere:
-
-- **Enter** (or →) goes into what is selected. The right end of the second line
-  says where that leads, for example `⏎ memory of firefox 4211`.
-- **Esc** (or ←, Backspace, right click) goes back the way you came. The same
-  line shows that way: `‹ esc  Processes › firefox 4211 › its memory`.
-- **Digging in never changes the tab.** Each tab has its own path and keeps it
-  while you look at another one; a `›` after its name marks that you are further
-  down. Press the tab's number again to return to its top.
-
-In the graph and the memory map, and on the top level of the system map, the
-four arrows move around the picture instead.
-
-| Key                  | Action                                  |
-|----------------------|-----------------------------------------|
-| Enter, →             | go into what is selected                |
-| Esc, ←               | go back                                 |
-| `1`-`6`, Tab         | switch tabs; same number again: its top |
-| arrows, PgUp/Dn      | move around                             |
-| `g`                  | family graph of the selected process    |
-| `v`                  | address space of the selected process   |
-| `e`                  | explain the selection (System view)     |
-| `/`                  | search by name, command, user or PID    |
-| `k`, `K`             | end a process (SIGTERM, SIGKILL)        |
-| `z`                  | freeze or resume                        |
-| `s`                  | choose another signal                   |
-| `n`                  | change the priority                     |
-| `c`, `m`, `p`        | sort by CPU, memory, PID                |
-| `t`                  | table or tree                           |
-| `a`                  | all processes or this terminal          |
-| `d`                  | show or hide the diagrams               |
-| space, `+`, `-`      | pause, refresh faster or slower         |
-| `?`                  | this list                               |
-| `q`, Ctrl+C          | quit                                    |
-
-A click selects and a second click goes in. Tabs, the path, column titles and
-buttons react to one click, and the wheel moves through lists. While it is captured, hold Shift to select
-text, or start with `--no-mouse`.
-
-Every signal asks for confirmation and only `y` sends it. Before acting, neops
-checks that the PID still belongs to the same process. It uses `stty` to read
-single key presses.
-
-## System map
-
-The top level shows the busiest programs, the four parts of the kernel
-(scheduler, memory, files, network) and the hardware below them. Dots on the
-lines move faster the more is going on. The findings list names problems in
-plain words; Enter on a finding goes to its cause, and Esc comes back. Press `e`
-on any level to have the selection explained.
-
-From the top you can dig into:
-
-| Start at      | Then                                                        |
-|---------------|-------------------------------------------------------------|
-| Memory        | RAM by use → processes of a program → address space         |
-| Network       | programs with sockets → their connections and ports         |
-| Files         | filesystems → programs using one → the files they have open |
-| `services ›`  | services and applications → their processes                 |
-
-`k`, `s`, `n`, `g` and `v` work on any line that stands for a process. The
-Scheduler box has no levels of its own yet and leads to the performance charts.
-
-Without root, neops can only look into your own processes: address spaces, open
-files and the holders of sockets of other users stay hidden, and the screens say
-so. The network screens show rates for the whole machine; the live web counts TCP
-traffic for each connection. Services need control groups (cgroup v2), as systemd
-sets them up.
-
-## Live web
-
-`neops --web` starts in it. Every program is a node, linked to the one that
-started it; the CPU cores sit in the middle, files on the left, other computers
-on the right. Dots travel along the lines when something happens: data is read,
-written, sent or received, or a core works for a program. The log below says the
-same in words.
-
-Arrows or a click select a node and highlight its connections; Enter or a
-second click opens its processes. You can look around and rearrange it:
-
-| Mouse                | Keys        |                                          |
-|----------------------|-------------|------------------------------------------|
-| wheel                | `+` `-`     | zoom, around the pointer or selection    |
-| drag the background  | Shift+arrows| pan                                      |
-| click the overview   |             | jump there (shown when zoomed or panned) |
-| `fit` button         | `0`, Home   | show everything again                    |
-|                      | `o`         | zoom in on the selected node             |
-| drag a node          | `p`         | pin it in place; `p` again releases it   |
-|                      | `u`         | release all pinned nodes                 |
-
-Zooming in makes room for more: further files, computers and programs appear,
-from 2× also idle ones, and from 3× each program shows its memory and CPU.
-
-`f`, `w` and `c` switch files, network and CPU on and off, `i` shows idle
-programs too, `l` shows every pipe and socket between programs, and space
-freezes the picture, which can still be explored.
-
-What can be watched depends on who runs neops:
-
-| Activity                 | Normal user                 | With `sudo`            |
-|--------------------------|-----------------------------|------------------------|
-| CPU, starts and ends     | all, read twice a second    | all, also very short   |
-| TCP traffic              | your own programs           | all                    |
-| File reads and writes    | your own, read once a second | every access (fanotify) |
-| Signals                  | not visible                 | all (kernel tracing)   |
-
-```bash
-cargo build --release
-sudo ./target/release/neops --web-check   # try the root sources, then exit
-sudo ./target/release/neops --web
+```
+        ███╗   ██╗███████╗ ██████╗ ██████╗ ███████╗
+        ████╗  ██║██╔════╝██╔═══██╗██╔══██╗██╔════╝
+        ██╔██╗ ██║█████╗  ██║   ██║██████╔╝███████╗
+        ██║╚██╗██║██╔══╝  ██║   ██║██╔═══╝ ╚════██║
+        ██║ ╚████║███████╗╚██████╔╝██║     ███████║
+        ╚═╝  ╚═══╝╚══════╝ ╚═════╝ ╚═╝     ╚══════╝
+    ▁▂▁ ▃▅▃ ▂ ▆█▆ ▁▃▁ ▄▄▂ ▇▅ ▂▃▂ ▁█▄ ▃▂ ▅▇▅ ▂▁▃ ▆▃▁
+  ───●───────●────────●─────────●───────●───────●──────●───
+          a modern ps · task manager · a city you can walk
 ```
 
-The root sources only observe: file access is reported after the fact, so no
-program is ever held up, and tracing runs in a private instance under
-`/sys/kernel/tracing/instances` that is removed when the web is closed. UDP
-traffic and Unix sockets are not counted. Libraries and `/proc`, `/sys` and
-`/dev` are left out of the files. The web uses noticeably more CPU than the
-other views, about a seventh of one core on a desktop with 480 processes.
+<p align="center">
+<b>See what your Linux machine is really doing.</b><br>
+Rust · Linux · no external crates · changes nothing unless you ask it to
+</p>
 
-## City in the browser
+**neops** starts where `ps` stops. It lists your processes, manages them, draws
+the whole system as it moves, and teaches how an operating system works, with
+your own computer as the example.
 
-```bash
-neops --serve
+```
+      /proc        /sys       fanotify      tracing        perf
+        │            │            │            │             │
+        └────────────┴────────────┼────────────┴─────────────┘
+                              ┌───┴───┐
+                              │ neops │
+                              └───┬───┘
+        ┌───────────────┬─────────┴─────┬────────────────┐
+        ▼               ▼               ▼                ▼
+      neops        neops --live    neops --web     neops --serve
+    a better ps    task manager    the live web    3D city + tutorial
+     terminal        terminal        terminal          browser
 ```
 
-prints an address such as `http://127.0.0.1:7420/#…`; open it in a browser to
-see the machine as a 3D city that moves with it:
+## What you get
 
-| What you see                        | What it stands for                            |
-|-------------------------------------|-----------------------------------------------|
-| lots in four districts              | programs: system services, kernel threads, applications, desktop session |
-| strips in the applications district | programs started by the same service          |
-| a tower on a lot                    | one process; height is its memory             |
-| lit windows, colour towards orange  | its CPU use and threads                       |
-| red, grey or amber tower            | a zombie, stopped or disk-waiting process     |
-| violet ring over a lot              | the program uses the graphics processor       |
-| yellow mast with `:port`            | the program waits for network connections     |
-| lines through the streets           | pipes and sockets between programs            |
-| towers in the middle                | CPU cores: load, temperature (cap), clock (thin bar) |
-| rings around them                   | what memory is used for; outer ring: swap     |
-| short cylinders and hoops beside    | drives and network cards                      |
-| masts, violet block, green cylinder | temperatures, graphics processor, battery     |
-| large tanks in the west             | file systems, filled as far as they are used  |
-| flat tiles in the west              | files in use                                  |
-| gems in the east                    | other computers                               |
-| moving dots                         | reads, writes, network and drive traffic, CPU and graphics work, signals |
-| cubes above a selected program      | its threads; lines lead to the core they run on |
-
-The page opens **calm**: one building for each program, the processors, memory,
-devices and other computers, and the main traffic. **Normal** adds a tower for
-each process, files, hardware and more panels. **Everything** also shows where
-each core's time goes and how deeply it sleeps, which devices interrupt which
-core, USB devices, the drivers in the kernel, process IDs, drive traffic per
-process and which core runs what. `details` switches single things; the choice
-is kept by the browser.
-
-The panels show the busiest programs, the course of the last minutes, the load
-of each processor, readings of the machine and a list of events.
-
-Every panel can be arranged. `–` folds it away, `×` closes it, `panels ▾`
-opens it again, and its edges can be dragged: the left column, each panel in it,
-the card, the guide and the timeline. In the inspector, `⤢` lets one panel fill
-the page (`Esc` goes back), `×` closes it and a `+` button beside the tabs
-brings it back, and the lines between panels can be dragged. Double-clicking an
-edge gives its usual size, and `usual layout` undoes everything. The browser
-keeps the arrangement.
-
-| Action                          | How                                         |
-|---------------------------------|---------------------------------------------|
-| turn, move, zoom                | drag, drag with the right button, wheel     |
-| details of a program            | click: processes, threads, files, sockets   |
-| fly to something                | double-click                                |
-| search                          | `/`, then a name, PID, file, address or `:port` |
-| follow one program              | `F`: the camera stays on it, the rest dims  |
-| look back in time               | click or drag in the timeline at the bottom |
-| pause, and back to the present  | space, `live` button                        |
-| calm, normal, everything        | `1`, `2`, `3`                               |
-| choose single things            | `details` or `D`                            |
-| change the look                 | `V`: normal, thermal, night vision, old screen |
-| whole city, from above          | `0`, `T`                                    |
-| hide or show all panels         | `P`                                         |
-
-The server keeps the last 15 minutes (at most 96 MB) in memory, and nothing on
-disk. Files, threads and command lines of processes can only be read for the
-present, not for the past.
-
-### Learning with it
-
-`? learn` in the header, or the key `L`, opens a guide beside the city:
-seventeen short chapters on how Linux works and how to see it with neops, from
-processes, scheduling and priorities to threads, race conditions, deadlocks,
-system calls, file descriptors, pipes, signals, memory, page replacement,
-zombies, the network and permissions.
-
-Scheduling, races, deadlocks and page replacement come with simulators: the
-textbook algorithms, to play through step by step, followed by the same thing
-happening on your own machine.
-
-You try things in a terminal and the guide ticks them off when it sees them
-happen, shows live meters for your processes and opens the inspector where
-there is something to see. Each chapter has a short question. neops only
-watches: the commands are yours, and every one acts only on what you started.
-The browser remembers how far you came.
-
-### Inspecting a process
-
-Select a program and press `I`, use `inspect` on its card, or click one of its
-processes there. The inspector covers the city. It has five pages, also on the
-keys `1` to `5`.
-
-**What it does**
-
-- **right now**: what each thread is doing, in words
-- **live story** (root mode): every file opened, read or written, data sent and
-  received, programs started and signals sent, as they happen. In user mode
-  this is **what changed**, looked up once a second.
-- **holds open**: connections, files, pipes and devices
-- the course of its processor, memory, drive and network use over the last
-  minutes, and the processes that started it and that it started
-
-**Memory** cuts the process into floors, each as high as its share of what is in
-RAM: code, libraries, data, heap, stacks and more, with what was swapped out in
-the basement. Click a floor to see the files on it.
-
-**Relations** shows the processes above and below it, and a picture of those it
-exchanges data with: other programs by pipes, local sockets and connections,
-and addresses elsewhere. Network bytes are counted since each connection began.
-The kernel keeps no count for pipes and local sockets; root mode counts them
-while the inspector is open.
-
-**Permissions** says in short sentences who it runs as, what special rights it
-has, how it is fenced in and how close it is to its limits. Of the environment
-only the names are sent to the page; a value is fetched when you press `show`.
-
-**Processor time** is a flame graph. neops looks at the stacks of its running
-threads 99 times a second (`perf_event_open`, no other tool needed) from the
-moment the page is first opened. In user mode that works for your own processes
-and shows the program's side; root mode also shows the kernel's. Function names
-come from the program and library files, and from their debug packages if
-installed (such as `libc6-dbg`). Programs without names show only the file, and
-for Python, JavaScript and the like you see the interpreter. Programs built
-without frame pointers have shallow or broken stacks.
-
-For the live story neops follows that one process with the kernel's tracing.
-The process is not stopped, and only names, addresses and sizes are kept, never
-what is read or sent. `Backspace` goes back, space pauses, `Esc` returns to the
-city.
-
-### Modes
-
-There are two modes, decided by how neops was started. The page names the one
-in use; click the name to see what it shows.
-
-| user mode: `neops --serve` | root mode: `sudo neops --serve` |
+| | |
 |---|---|
-| your programs in full; others from outside, in grey | every program in full |
-| files and traffic sampled           | every file access                           |
-| | signals, programs starting and ending       |
-| | a red edge on what runs as root             |
-| | kernel messages, processor power in watts   |
+| 📋 **A better `ps`** | bars, colors, a process tree and a small dashboard; plain columns in a pipe |
+| 🎛️ **Task manager** | six tabs: processes, family graph, memory treemap, performance, system map, live web. End, freeze and renice with confirmation |
+| 🕸️ **Live web** | programs, cores, files and other computers as an animated graph, right in the terminal |
+| 🏙️ **3D city** | the machine in a browser: every program a building, traffic moving between them, and the last minutes to replay |
+| 🔬 **Inspector** | one process up close: threads, memory map, relations, permissions and flame graphs |
+| 🎓 **Tutorial** | 17 chapters on operating systems, with simulators and tasks that notice when you have done them |
 
-Each mode remembers its own choice of details.
+## Quick start
+
+You need Linux and a recent stable [Rust](https://www.rust-lang.org/tools/install)
+(developed with 1.100). There is nothing else to download.
 
 ```bash
+git clone https://github.com/<your-name>/neops.git
+cd neops
 cargo build --release
-sudo ./target/release/neops --serve
+
+./target/release/neops                 # your processes, like ps
+./target/release/neops --all --tree    # all of them, as a tree
+./target/release/neops --live          # the task manager (? for keys, q quits)
+./target/release/neops --serve         # the city: open the printed address
 ```
 
-Open the printed address in your normal browser, not one run as root.
+## Install
+
+```bash
+sudo install -Dm755 target/release/neops /usr/local/bin/neops
+sudo install -Dm644 man/neops.1 /usr/local/share/man/man1/neops.1
+man neops
+```
+
+Installed there, `sudo neops` works too. To remove it, delete those two files.
+
+## The city
+
+```bash
+neops --serve           # your own programs in full, others from outside
+sudo neops --serve      # everything
+```
+
+Open the address it prints. A building is a program, its height the memory it
+uses, its color how busy it is.
+
+| Key | | Key | |
+|---|---|---|---|
+| `1` `2` `3` | calm, normal, everything | `/` | search name, PID, file, `:port` |
+| `I` | inspect the selected program | `F` | follow it |
+| `L` | open the tutorial | `V` | change the look |
+| `D` | choose details | `P` | hide all panels |
+| `0` `T` | whole city, from above | `space` | pause |
+
+Panels can be folded, closed, resized and enlarged, and the browser remembers
+how you like them.
+
+## Learn how an operating system works
+
+Press **`L`** in the city. The guide sits beside your live machine:
+
+```
+ 1 the system      5 priorities        9 system calls     13 page replacement
+ 2 processes       6 threads          10 files            14 zombies, orphans
+ 3 process states  7 races and locks  11 pipes, signals   15 the network
+ 4 scheduling      8 deadlock         12 memory           16 users, rights
+                                                          17 neops in depth
+```
+
+Scheduling, races, deadlock and page replacement come with simulators of the
+textbook algorithms. Then you try the same thing for real: start a process in a
+terminal, and the guide shows what happened and ticks the task off. neops never
+runs a command for you.
+
+## Root mode and safety
+
+With `sudo`, neops also sees other users' processes, every file access, signals
+and kernel messages. Watching stops or holds up no program. Only the task manager
+can end, freeze or renice processes, and it asks before it sends a signal; under
+`sudo` that includes other users' processes.
 
 The page shows command lines, file names and connections, so:
 
-- the server listens on `127.0.0.1` only; from another device, use
-  `ssh -L 7420:127.0.0.1:7420 user@machine`;
-- the readings need the key that is part of the printed address and changes at
-  every start;
-- requests for another host name or from another web page are refused;
-- it only reads: nothing can be ended or changed from the browser.
+- the server listens on `127.0.0.1` only;
+- reading needs the key in the printed address, which changes at every start;
+- requests for another host name or from another website are refused;
+- nothing can be changed or ended from the browser.
 
-The sources keep running while the server does, even with no browser open. The
-browser that shows the city appears in it too. The page is drawn with
-[three.js](https://threejs.org) (MIT), a copy of which is built into neops, so
-nothing is loaded from the internet.
+**Do not share the address, or screenshots you would not want others to read.**
+From another device, use a tunnel: `ssh -L 7420:127.0.0.1:7420 user@machine`.
 
-## Dashboard
+## Options
 
-In a terminal at least 72 columns wide, panels above the list show CPU usage
-(per core, or over time in live mode), memory, swap and task states, and from
-112 columns on the programs using the most memory. That last chart adds up the
-resident memory of all processes of a program, so shared memory is counted more
-than once. The dashboard is left out when the output goes to a pipe.
+| Option | Meaning |
+|---|---|
+| `-e`, `-A`, `--all` | all processes |
+| `-s`, `--sort KEY` | sort by `pid`, `cpu` or `mem` |
+| `--tree`, `--forest` | process tree |
+| `--live` | task manager |
+| `--web` | task manager, starting in the live web |
+| `--web-check` | test what can be watched on this machine |
+| `--serve` | the 3D city |
+| `--port PORT` | port for `--serve` (default 7420) |
+| `--no-mouse` | leave the mouse to the terminal |
+| `--compact` | no dashboard |
+| `--no-color` | no colors (`NO_COLOR` works too) |
+| `-h`, `--help` | help |
 
-The **pressure** bars show the share of the last 10 seconds in which at least
-one task had to wait for CPU, memory or disk (`/proc/pressure`). Green is below
-10 %, yellow below 25 %, red above.
+## Documentation
 
-## Detail panel
+- [`docs/GUIDE.md`](docs/GUIDE.md): every view and key in detail
+- [`man/neops.1`](man/neops.1): the man page (`man -l man/neops.1`)
 
-In the task manager, select a process and press Enter. The panel shows its CPU and
-memory over the last two minutes, the chain of parent processes, how its memory
-is made up, threads, the core it last ran on, open files and context switches.
-Open files are only visible for your own processes.
+## Development
 
-## Columns
+```bash
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo fmt
+```
 
-`CPU %` is CPU time divided by the process's lifetime, as in `ps`. In live mode
-it is the usage since the last refresh (100 = one full core). The memory bar is
-relative to the largest process shown. Narrow terminals drop the `TTY` column,
-then `TIME`, then the small bars. In a pipe the list is plain columns without a
-frame or totals.
+The program uses the Rust standard library only; the page is plain JavaScript
+with no build step. A test makes sure the man page lists every option.
 
-## Layout
+## Limitations
 
-- `src/process.rs`: reads the processes from `/proc`
-- `src/system.rs`: reads CPU and memory usage of the machine
-- `src/ui.rs`: colors, panels, bars and charts
-- `src/dashboard.rs`: the panels with diagrams
-- `src/detail.rs`: the panel about one process
-- `src/display.rs`: the process list
-- `src/tree.rs`: orders processes as a tree
-- `src/live/`: the task manager and its views
-- `src/actions.rs`: signals and priorities
-- `src/live/explore/`: the levels of the system map
-- `src/live/nav.rs`: the paths through the tabs
-- `src/live/web/`: the live web
-- `src/watch/`: what the live web and the city watch
-- `src/serve/`: the web server, with the page in `assets/`; `assets/layout.js`
-  arranges the panels
-- `src/memory.rs`: physical memory and address spaces
-- `src/sockets.rs`, `src/files.rs`, `src/services.rs`: network sockets, open
-  files and control groups
-- `src/canvas.rs`: free-form drawing for the graph and treemap
-- `src/main.rs`: options, selection and sorting
+A young project. Most `ps` options are still missing, such as selecting by PID
+or user, custom columns and threads. UDP traffic and Unix sockets are not
+counted. Flame graphs of scripts show the interpreter. Linux only.
 
-## Not yet done
+## Third-party code
 
-Most `ps` options are missing, for example selecting by PID or user (`-p`, `-u`),
-custom columns (`-o`) and threads (`-L`).
+The city is drawn with [three.js](https://threejs.org), MIT license, included in
+[`src/serve/assets/vendor`](src/serve/assets/vendor) so that nothing is loaded
+from the internet.
