@@ -6,10 +6,10 @@ use std::sync::mpsc::{sync_channel, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{detail, hardware, rights, Asked, Shared};
+use super::{detail, hardware, learn, person, rights, Asked, Shared};
 
 /// The page and its parts, which are built into neops.
-const FILES: [(&str, &str, &str); 14] = [
+const FILES: [(&str, &str, &str); 16] = [
     ("/", "text/html", include_str!("assets/index.html")),
     ("/style.css", "text/css", include_str!("assets/style.css")),
     ("/main.js", SCRIPT, include_str!("assets/main.js")),
@@ -24,6 +24,8 @@ const FILES: [(&str, &str, &str); 14] = [
     ("/inspect.js", SCRIPT, include_str!("assets/inspect.js")),
     ("/views.js", SCRIPT, include_str!("assets/views.js")),
     ("/flame.js", SCRIPT, include_str!("assets/flame.js")),
+    ("/learn.js", SCRIPT, include_str!("assets/learn.js")),
+    ("/lessons.js", SCRIPT, include_str!("assets/lessons.js")),
 ];
 const SCRIPT: &str = "text/javascript";
 const THREE: &str = include_str!("assets/vendor/three.module.min.js");
@@ -179,7 +181,7 @@ pub fn handle(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
             respond(&mut stream, "200 OK", SCRIPT, &controls)
         }
         "/events" | "/program" | "/timeline" | "/replay" | "/inventory" | "/inspect"
-        | "/variable"
+        | "/variable" | "/learn"
             if !allowed() =>
         {
             respond(&mut stream, "401 Unauthorized", "text/plain", "")
@@ -211,6 +213,10 @@ pub fn handle(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
             };
             let name = value(&request.query, "name").unwrap_or_default();
             respond(&mut stream, "200 OK", json, &rights::variable(pid, &name))
+        }
+        "/learn" => {
+            let body = learn::read(person());
+            respond(&mut stream, "200 OK", json, &body)
         }
         "/inventory" => respond(&mut stream, "200 OK", json, &hardware::inventory()),
         "/timeline" => {

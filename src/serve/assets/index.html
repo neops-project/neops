@@ -24,6 +24,7 @@
     <span id="files-status" class="chip warn" hidden></span>
     <span id="signals-status" class="chip warn" hidden></span>
     <button id="mode" class="chip" title="what this mode shows" hidden></button>
+    <button id="learn-button" title="learn how the system and neops work (key L)">? learn</button>
     <span id="link" class="chip warn">connecting</span>
   </div>
   <div class="row">
@@ -60,6 +61,17 @@
 <aside id="card" hidden></aside>
 <div id="tip" hidden></div>
 <div id="inspector" hidden></div>
+<aside id="learn" hidden>
+  <div class="learn-head">
+    <span class="brand">learn</span>
+    <span id="learn-progress" class="muted"></span>
+    <span class="space"></span>
+    <button id="learn-reset" title="forget what has been done">start over</button>
+    <button id="learn-close" title="key L">close</button>
+  </div>
+  <nav id="learn-chapters"></nav>
+  <div id="learn-body"></div>
+</aside>
 <div id="notice" hidden></div>
 
 <div id="timeline">

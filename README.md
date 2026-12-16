@@ -220,6 +220,19 @@ The server keeps the last 15 minutes (at most 96 MB) in memory, and nothing on
 disk. Files, threads and command lines of processes can only be read for the
 present, not for the past.
 
+### Learning with it
+
+`? learn` in the header, or the key `L`, opens a guide beside the city: thirteen
+short chapters on how Linux works and how to see it with neops, from processes,
+the scheduler and priorities to threads, system calls, file descriptors, pipes,
+signals, memory, zombies, the network and permissions.
+
+You try things in a terminal and the guide ticks them off when it sees them
+happen, shows live meters for your processes and opens the inspector where
+there is something to see. Each chapter has a short question. neops only
+watches: the commands are yours, and every one acts only on what you started.
+The browser remembers how far you came.
+
 ### Inspecting a process
 
 Select a program and press `I`, use `inspect` on its card, or click one of its

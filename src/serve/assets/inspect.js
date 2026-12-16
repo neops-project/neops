@@ -104,6 +104,7 @@ function forget() {
 
 function show(next) {
   tab = next;
+  app.page = next;
   if (tab === 'flame') sampling = true;
   drawn = {};
   for (const [id] of PAGES) {
@@ -116,10 +117,16 @@ function show(next) {
   poll();
 }
 
-export function inspect(next, remember = true) {
-  if (next === pid) return;
+// `page` opens one page of it rather than the one shown last.
+export function inspect(next, remember = true, page) {
+  if (next === pid) {
+    if (page) show(page);
+    return;
+  }
   if (remember && pid !== null) trail.push(pid);
   pid = next;
+  app.inspected = next;
+  if (page) tab = page;
   forget();
   paused = false;
   app.inspecting = true;
@@ -133,6 +140,8 @@ export function inspect(next, remember = true) {
 
 export function closeInspector() {
   pid = null;
+  app.inspected = null;
+  app.page = null;
   trail = [];
   tab = 'overview';
   forget();

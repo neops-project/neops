@@ -12,6 +12,7 @@ mod http;
 mod inspect;
 mod json;
 mod kmsg;
+mod learn;
 mod relations;
 mod rights;
 mod space;

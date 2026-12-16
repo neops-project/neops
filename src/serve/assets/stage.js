@@ -16,6 +16,11 @@ export const app = {
   paused: false,
   // Set while one process is looked at up close, which covers the city.
   inspecting: false,
+  // Which process, and which of its pages.
+  inspected: null,
+  page: null,
+  // Set while the tutorial takes the right side.
+  learning: false,
   look: 'normal',
   // What is shown; details.js fills this.
   show: {},
@@ -227,10 +232,13 @@ export function render(time) {
   draw(finish, null);
 }
 
-// An open card takes the right side, so the middle of the picture moves left.
+const guide = () => app.learning ? $('learn').offsetWidth : 0;
+
+// The tutorial and an open card take the right side, so the middle of the
+// picture moves left.
 export function shift() {
   const card = $('card').hidden ? 0 : Math.min($('card').offsetWidth + 16, innerWidth / 2);
-  camera.setViewOffset(innerWidth, innerHeight, card / 2, 0, innerWidth, innerHeight);
+  camera.setViewOffset(innerWidth, innerHeight, (card + guide()) / 2, 0, innerWidth, innerHeight);
 }
 
 function resize() {
@@ -259,7 +267,10 @@ function fit(direction, corners) {
   const panels = ranking || sparks || coreload || readings || events;
   const left = !panels || document.body.classList.contains('bare') ? 0 : 280;
   const bottom = (legend ? 28 : 0) + (timeline ? 60 : 0) + 8;
-  const [west, east] = [-1 + 2 * (left + 10) / innerWidth, 1 - 20 / innerWidth];
+  // The picture is moved by half the guide, which leaves this much less room
+  // on either side.
+  const beside = guide() / innerWidth;
+  const [west, east] = [-1 + 2 * (left + 10) / innerWidth + beside, 1 - 20 / innerWidth - beside];
   const [south, north] = [-1 + 2 * bottom / innerHeight, 1 - 2 * 74 / innerHeight];
   const trial = camera.clone();
   trial.clearViewOffset();

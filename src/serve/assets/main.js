@@ -9,6 +9,7 @@ import { pickables as deeper, setDeep, animateDeep } from './deep.js';
 import { pickables as machine, setMachine, animateMachine } from './machine.js';
 import { files, hosts, happen, work, send, setPeers, drawConnections, drawLog, animateTraffic, clearThings } from './traffic.js';
 import { connectTimeline, tell, playOn, draw as drawTimeline } from './timeline.js';
+import './learn.js';
 import { select, updatePanels, remember, forget, tip, showCard, showMode, positionOf, allCorners } from './hud.js';
 
 // ------------------------------------------------------------------- readings
