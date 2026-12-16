@@ -3,7 +3,7 @@
 // between them run through the streets.
 
 import * as THREE from './three.module.min.js';
-import { app, scene, label, drop, bytes } from './stage.js';
+import { app, scene, label, drop, bytes, userName } from './stage.js';
 
 const DISTRICTS = {
   system: { title: 'System services', side: -1, front: -1, color: 0x4f7cff },
@@ -141,7 +141,7 @@ function createProgram(name, districtName, group) {
   scene.add(plate, rim);
   const program = {
     kind: 'program', name, plate, rim, cpu: 0, rss: 0, count: 0, gpu: 0, threads: 0, service: '', core: 0,
-    heat: 1, tall: 0.5, tallest: 0.5, whole: 0.5, seen: performance.now(), ghost: true, ports: [], processes: [], label: label(name, '', 1),
+    heat: 1, tall: 0.5, tallest: 0.5, whole: 0.5, uids: new Set(), open: true, seen: performance.now(), ghost: true, ports: [], processes: [], label: label(name, '', 1),
   };
   plate.userData.thing = program;
   settle(program, districtName, group);
@@ -194,18 +194,20 @@ export function setCity(state, jump) {
     else if (program.district !== one.district || program.ghost) settle(program, one.district, groupOf(one));
     Object.assign(program, {
       cpu: one.cpu, rss: one.rss, count: one.count, service: one.service, core: one.core,
-      seen: now, ghost: false, processes: [], gpu: 0, threads: 0, ports: [],
+      seen: now, ghost: false, processes: [], gpu: 0, threads: 0, ports: [], uids: new Set(), open: false,
     });
   }
   const alive = new Set();
-  for (const [pid, index, cpu, rss, threads, status, gpu, core, read, written, age] of state.processes) {
+  for (const [pid, index, cpu, rss, threads, status, gpu, core, read, written, age, uid, open] of state.processes) {
     const program = programs.get(names[index]);
     let one = processes.get(pid);
     if (!one || one.program !== program) {
       one = { kind: 'process', pid, program, h: jump ? null : 0.01 };
       processes.set(pid, one);
     }
-    Object.assign(one, { cpu, rss, threads, state: status, gpu, core, read, written, age });
+    Object.assign(one, { cpu, rss, threads, state: status, gpu, core, read, written, age, uid, open: Boolean(open) });
+    program.uids.add(uid);
+    program.open ||= one.open;
     program.processes.push(one);
     program.gpu += gpu;
     program.threads += threads;
@@ -359,6 +361,9 @@ let drawn = [];
 towers.userData.pick = instance => drawn[instance];
 
 const HOT = new THREE.Color(0xff5a2a);
+// What runs as root, and what we may not look into.
+const ROOT = new THREE.Color(0xff3b4d);
+const CLOSED = new THREE.Color(0x3b4152);
 const BAD = new THREE.Color(0xff2d4f);
 const HALTED = new THREE.Color(0x8890a0);
 const WAITING = new THREE.Color(0xffb020);
@@ -409,11 +414,17 @@ export function animateCity(now, seconds, camera) {
     if (!app.paused) program.heat *= Math.exp(-seconds * 1.6);
     const hidden = program.district === 'kernel' && !app.show.kernel;
     program.tall = each ? program.tallest : program.whole;
+    const ours = program.district !== 'kernel';
+    const asRoot = ours && app.show.owners && program.uids.has(0);
+    const closed = ours && app.show.closed && !program.open;
+    program.plate.material.color.copy(asRoot ? ROOT : closed ? CLOSED : program.color);
+    program.rim.material.color.copy(program.plate.material.color);
     program.plate.visible = program.rim.visible = !hidden;
     const marked = program === selected || program === hovered || program === focus;
     const dim = focus && program !== focus;
     program.plate.material.opacity = marked ? 0.32 : 0.07 + Math.min(program.cpu / 200, 0.25) + program.heat * 0.08;
-    program.rim.material.opacity = marked ? 1 : dim ? 0.08 : 0.3 + program.heat * 0.25;
+    program.rim.material.opacity = marked ? 1 : dim ? 0.08 : (asRoot ? 0.95 : 0.3) + program.heat * 0.25;
+    if (asRoot && !marked) program.plate.material.opacity = Math.max(program.plate.material.opacity, 0.16);
     if (!hidden && !each && n < CAPACITY) {
       // One building for the whole program.
       program.one += (program.whole - program.one) * ease;
@@ -421,9 +432,9 @@ export function animateCity(now, seconds, camera) {
       place.makeScale(wide, Math.max(program.one, 0.02), wide).setPosition(program.x, 0.03, program.z);
       towers.setMatrixAt(n, place);
       const cpu = Math.min(program.cpu / 100, 1);
-      paint.copy(program.color).lerp(HOT, Math.min(cpu * 1.6, 1));
+      paint.copy(closed ? CLOSED : program.color).lerp(HOT, Math.min(cpu * 1.6, 1));
       tint.setXYZ(n, paint.r, paint.g, paint.b);
-      const lit = windows ? Math.min(0.05 + cpu * 0.9 + Math.log2(program.threads + 1) * 0.022, 0.95) : 0;
+      const lit = windows && !closed ? Math.min(0.05 + cpu * 0.9 + Math.log2(program.threads + 1) * 0.022, 0.95) : 0;
       info.setXYZW(n, cpu, lit, marked ? 1 : dim ? -1 : 0, program.heat);
       seed.setX(n, (program.slot?.column ?? 0) * 17 + (program.slot?.row ?? 0));
       drawn[n++] = program;
@@ -435,14 +446,15 @@ export function animateCity(now, seconds, camera) {
         place.makeScale(one.w, Math.max(one.h, 0.02), one.w).setPosition(one.x, 0.03, one.z);
         towers.setMatrixAt(n, place);
         const cpu = Math.min(one.cpu / 100, 1);
-        paint.copy(program.color).lerp(HOT, Math.min(cpu * 1.6, 1));
+        const locked = ours && app.show.closed && !one.open;
+        paint.copy(locked ? CLOSED : program.color).lerp(HOT, Math.min(cpu * 1.6, 1));
         if (one.state === 'Z') paint.copy(BAD);
         if (one.state === 'T' || one.state === 't') paint.copy(HALTED);
         if (one.state === 'D') paint.copy(WAITING);
         tint.setXYZ(n, paint.r, paint.g, paint.b);
         const lit = Math.min(0.05 + cpu * 0.9 + Math.log2(one.threads + 1) * 0.022 + (one.state === 'R' ? 0.25 : 0), 0.95);
         const picked = one === app.hovered || one === app.selected;
-        info.setXYZW(n, cpu, windows ? lit : 0, picked || (marked && !app.selected?.pid) ? 1 : dim ? -1 : 0, program.heat);
+        info.setXYZW(n, cpu, windows && !locked ? lit : 0, picked || (marked && !app.selected?.pid) ? 1 : dim ? -1 : 0, program.heat);
         seed.setX(n, (one.pid % 997) * 1.37);
         drawn[n++] = one;
       }
@@ -523,9 +535,20 @@ export function drawRoads() {
 
 export const connected = program => links.filter(l => l.includes(program.name)).map(l => (l[0] === program.name ? l[1] : l[0]));
 
+// Whose a program is, in words.
+export function owners(program) {
+  if (!program.uids.size) return '';
+  if (program.uids.size === 1) {
+    const [uid] = program.uids;
+    return uid === app.uid ? 'yours' : uid === 0 ? 'runs as root' : `belongs to ${userName(uid)}`;
+  }
+  return `run by ${[...program.uids].map(userName).join(', ')}`;
+}
+
 export const describe = program => [
   program.name,
   `${DISTRICTS[program.district].title}${program.service ? ' · ' + program.service : ''}`,
+  owners(program),
   `${Math.round(program.cpu)}% CPU · ${bytes(program.rss * 1024)} · ${program.count} process${program.count === 1 ? '' : 'es'} · ${program.threads} threads`,
 ];
 

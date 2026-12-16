@@ -318,6 +318,8 @@ impl Feed {
                 json::number(m.read),
                 json::number(m.written),
                 m.age.to_string(),
+                m.uid.to_string(),
+                u8::from(m.open).to_string(),
             ])
         }));
         let busiest = programs
@@ -470,6 +472,8 @@ mod tests {
             read: 0.0,
             written: 2.0,
             age: 60,
+            uid: 1000,
+            open: true,
         }
     }
 
@@ -486,7 +490,7 @@ mod tests {
         let (state, point) = feed.census(census, 1234);
         assert_eq!(point.busiest, ("demo".to_string(), 10.0));
         assert!(
-            state.contains(r#"[900001,0,5.0,100,1,"S",7.0,1,0.0,2.0,60]"#),
+            state.contains(r#"[900001,0,5.0,100,1,"S",7.0,1,0.0,2.0,60,1000,1]"#),
             "{state}"
         );
         assert!(state.contains(r#""listeners":[["demo",80]]"#), "{state}");

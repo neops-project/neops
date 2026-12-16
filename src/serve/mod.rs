@@ -8,6 +8,7 @@ mod hardware;
 mod history;
 mod http;
 mod json;
+mod kmsg;
 
 use std::fs::File;
 use std::io::{self, Read};
@@ -19,6 +20,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::live::terminal;
+use crate::process;
 use crate::watch::events::Message;
 use crate::watch::{collect, kernel};
 use feed::Feed;
@@ -134,6 +136,35 @@ fn token() -> io::Result<String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Who uses neops: with `sudo`, the one who called it.
+fn person() -> u32 {
+    extern "C" {
+        fn getuid() -> u32;
+    }
+    let called_by = std::env::var("SUDO_UID").ok().and_then(|v| v.parse().ok());
+    // SAFETY: takes no arguments and cannot fail.
+    called_by.unwrap_or_else(|| unsafe { getuid() })
+}
+
+/// What the page is told first: the mode, the users and which sources work.
+fn greeting(root: bool, uid: u32, sources: &kernel::Kernel) -> String {
+    let status = |status: &kernel::Status| match status {
+        Ok(()) => "null".to_string(),
+        Err(reason) => json::string(reason),
+    };
+    let users = process::user_names();
+    let users = users
+        .iter()
+        .map(|(id, name)| json::list([id.to_string(), json::string(name)]));
+    json::object(&[
+        ("root", root.to_string()),
+        ("uid", uid.to_string()),
+        ("users", json::list(users)),
+        ("files", status(&sources.files)),
+        ("signals", status(&sources.signals)),
+    ])
+}
+
 /// Serves until interrupted.
 pub fn run(port: u16) -> io::Result<()> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|e| {
@@ -148,14 +179,8 @@ pub fn run(port: u16) -> io::Result<()> {
     let (sender, receiver) = sync_channel(16384);
     let stop = Arc::new(AtomicBool::new(false));
     let kernel = kernel::start(&sender, &stop);
-    let status = |status: &kernel::Status| match status {
-        Ok(()) => "null".to_string(),
-        Err(reason) => json::string(reason),
-    };
-    let hello = json::object(&[
-        ("files", status(&kernel.files)),
-        ("signals", status(&kernel.signals)),
-    ]);
+    let (root, uid) = (kernel::is_root(), person());
+    let hello = greeting(root, uid, &kernel);
     let shared = Arc::new(Shared {
         port,
         token: token()?,
@@ -177,12 +202,20 @@ pub fn run(port: u16) -> io::Result<()> {
 
     println!("The city is running. Open this address in your browser:\n");
     println!("  http://127.0.0.1:{port}/#{}\n", shared.token);
-    let say = |name: &str, status: &kernel::Status| match status {
-        Ok(()) => println!("  {name}: all processes"),
-        Err(reason) => println!("  {name}: not fully visible ({reason})"),
-    };
-    say("file access", &kernel.files);
-    say("signals", &kernel.signals);
+    if root {
+        println!("Root mode: the whole system is shown, with other users' command lines,");
+        println!("files and the kernel's messages. Whoever has this address can see them.");
+        for (name, status) in [("file access", &kernel.files), ("signals", &kernel.signals)] {
+            if let Err(reason) = status {
+                println!("  {name}: not fully visible ({reason})");
+            }
+        }
+    } else {
+        let name = process::user_names().remove(&uid);
+        let name = name.unwrap_or_else(|| uid.to_string());
+        println!("User mode ({name}): your programs are shown in full, others only from outside.");
+        println!("Start neops with sudo for root mode.");
+    }
     println!("\nOnly this computer can reach it. Press Ctrl-C to stop.");
 
     let open = Arc::new(AtomicUsize::new(0));

@@ -17,7 +17,13 @@ export const app = {
   look: 'normal',
   // What is shown; details.js fills this.
   show: {},
+  // `root` or `user`, as neops was started; and who uses it.
+  mode: null,
+  uid: null,
+  users: new Map(),
 };
+
+export const userName = uid => app.users.get(uid) ?? `user ${uid}`;
 
 export const FLOW = {
   read: 0x35d7ff, write: 0xffa033, in: 0x4dff8c, out: 0xc07bff, talk: 0x5b86ff,

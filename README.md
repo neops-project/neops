@@ -220,8 +220,18 @@ The server keeps the last 15 minutes (at most 96 MB) in memory, and nothing on
 disk. Files, threads and command lines of processes can only be read for the
 present, not for the past.
 
-What is visible depends on who runs neops, as for the [live web](#live-web).
-With `sudo`, every file access, signal and short-lived program is shown:
+There are two modes, decided by how neops was started. The page names the one
+in use; click the name to see what it shows.
+
+| user mode: `neops --serve` | root mode: `sudo neops --serve` |
+|---|---|
+| your programs in full; others from outside, in grey | every program in full |
+| files and traffic sampled           | every file access                           |
+| | signals, programs starting and ending       |
+| | a red edge on what runs as root             |
+| | kernel messages, processor power in watts   |
+
+Each mode remembers its own choice of details.
 
 ```bash
 cargo build --release

@@ -7,6 +7,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use super::json;
+use super::kmsg::KernelLog;
 use crate::process::{field, read_lossy, sanitize};
 use crate::system;
 
@@ -232,6 +233,7 @@ pub struct Hardware {
     counters: HashMap<String, u64>,
     times: Vec<[u64; 5]>,
     interrupts: BTreeMap<(String, bool), Vec<u64>>,
+    log: KernelLog,
     taken: Instant,
     latest: String,
 }
@@ -242,6 +244,7 @@ impl Hardware {
             counters: HashMap::new(),
             times: Vec::new(),
             interrupts: BTreeMap::new(),
+            log: KernelLog::open(),
             taken: Instant::now(),
             latest: String::new(),
         }
@@ -409,6 +412,19 @@ impl Hardware {
             ("pressureIo", pressure("io")),
         ]);
 
+        // What the processor draws, as it counts itself. Only root may read it.
+        let power = names("/sys/class/powercap")
+            .into_iter()
+            .filter(|zone| zone.starts_with("intel-rapl:"))
+            .filter_map(|zone| {
+                let base = format!("/sys/class/powercap/{zone}");
+                let used = number(&format!("{base}/energy_uj"))?;
+                let name = text(&format!("{base}/name"))?;
+                let watts = rate(format!("energy {zone}"), used) / 1e6;
+                Some(json::list([json::string(&name), json::number(watts)]))
+            });
+        let power = json::list(power);
+
         let now = interrupts(&read_lossy("/proc/interrupts").unwrap_or_default());
         let mut sources: Vec<(f64, &str, bool, Vec<f64>)> = now
             .iter()
@@ -450,6 +466,8 @@ impl Hardware {
             ("battery", battery.unwrap_or_else(|| "null".to_string())),
             ("kernel", kernel),
             ("interrupts", sources),
+            ("power", power),
+            ("log", self.log.read()),
             (
                 "memory",
                 memory(&read_lossy("/proc/meminfo").unwrap_or_default()),

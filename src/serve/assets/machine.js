@@ -336,7 +336,9 @@ export function setMachine(state, send) {
   setGraphics(hw.gpu, state.processes.reduce((sum, p) => sum + p[6], 0));
   setBattery(hw.battery);
   setTemperatures(hw.sensors, hw.fans);
-  cpuLabel.element.textContent = `CPU ${Math.round(state.cpu)}% · ${count(hw.kernel.switches)} switches/s`;
+  const drawn = app.show.cpupower && new Map(hw.power).get('package-0');
+  cpuLabel.element.textContent = `CPU ${Math.round(state.cpu)}% · ${count(hw.kernel.switches)} switches/s` +
+    (drawn ? ` · ${drawn.toFixed(1)} W` : '');
   memoryLabel.element.textContent = `memory ${Math.round(state.memory.used / state.memory.total * 100)}%`;
   if (!send || !app.show.devices) return;
   // Data moving between the devices and the processors, as much as is counted.

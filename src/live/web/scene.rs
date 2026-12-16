@@ -750,6 +750,8 @@ mod tests {
                 read: 0.0,
                 written: 0.0,
                 age: 0,
+                uid: 0,
+                open: true,
             })
             .collect();
         world.census(Census {

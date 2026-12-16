@@ -34,7 +34,7 @@ body {
 .label.signal { color: #fff; background: #c4243d; font-weight: bold; }
 .label.part.marked, .label.marked { background: #1d4f91; color: #fff; z-index: 2; }
 
-header, footer, #left section, #card, #notice, #timeline, #tip, #results, #menu {
+header, footer, #left section, #card, #notice, #timeline, #tip, #results, #menu, #klog-box {
   position: fixed;
   background: rgba(9, 13, 24, 0.84);
   border: 1px solid #1c2842;
@@ -52,6 +52,23 @@ header .row + .row { border-top: 1px solid #121a2e; }
 .chip { font-size: 11px; padding: 0 8px; border-radius: 9px; border: 1px solid #2a3a5c; color: #8fa0bf; }
 .chip.good { border-color: #1f6b45; color: #5dff9b; }
 .chip.warn { border-color: #6b561f; color: #ffcf5e; }
+button.chip { border-radius: 9px; background: none; border-color: #1f6b45; color: #5dff9b; }
+body.root button.chip { border-color: #8a2b39; color: #ff8a96; background: rgba(196, 36, 61, 0.16); }
+body.root header { border-top: 2px solid #c4243d; }
+#klog-box {
+  right: 8px;
+  bottom: calc(var(--foot, 28px) + var(--line, 60px) + 8px);
+  width: 370px;
+  border-radius: 6px;
+  padding: 6px 9px;
+}
+#klog { list-style: none; }
+#klog li { font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #93a3c4; }
+#klog li span { display: inline-block; min-width: 34px; margin-right: 4px; }
+#klog li.warn { color: #ffcf5e; }
+#klog li.bad { color: #ff6b7d; }
+#card .closed { color: #ffcf5e; margin-top: 4px; }
+#menu label.off { opacity: 0.4; cursor: default; }
 
 button {
   font: inherit;

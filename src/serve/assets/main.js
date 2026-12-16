@@ -4,12 +4,12 @@
 import * as THREE from './three.module.min.js';
 import { app, key, $, renderer, camera, steer, keepOn, view, visit, render, placeLabels, HOME } from './stage.js';
 import { programs, towers, setCity, animateCity, top, drawRoads, drawStrips } from './city.js';
-import { setUpDetails } from './details.js';
+import { setUpDetails, setMode } from './details.js';
 import { pickables as deeper, setDeep, animateDeep } from './deep.js';
 import { pickables as machine, setMachine, animateMachine } from './machine.js';
 import { files, hosts, happen, work, send, setPeers, drawConnections, drawLog, animateTraffic, clearThings } from './traffic.js';
 import { connectTimeline, tell, playOn, draw as drawTimeline } from './timeline.js';
-import { select, updatePanels, remember, forget, tip, showCard, positionOf, allCorners } from './hud.js';
+import { select, updatePanels, remember, forget, tip, showCard, showMode, positionOf, allCorners } from './hud.js';
 
 // ------------------------------------------------------------------- readings
 
@@ -43,11 +43,12 @@ function restart() {
   forget();
 }
 
+// In root mode, says if a source does not work after all.
 function status(id, name, problem) {
   const chip = $(id);
-  chip.textContent = problem ? `${name}: ${problem === 'needs sudo' ? 'needs sudo' : 'off'}` : `${name}: all`;
+  chip.textContent = `${name}: off`;
   chip.title = problem ?? '';
-  chip.className = `chip ${problem ? 'warn' : 'good'}`;
+  chip.hidden = !(app.mode === 'root' && problem);
 }
 
 function notice(text) {
@@ -74,6 +75,10 @@ function connect() {
   };
   source.addEventListener('hello', message => {
     const hello = JSON.parse(message.data);
+    app.uid = hello.uid;
+    app.users = new Map(hello.users);
+    setMode(hello.root ? 'root' : 'user');
+    showMode();
     status('files-status', 'file access', hello.files);
     status('signals-status', 'signals', hello.signals);
   });

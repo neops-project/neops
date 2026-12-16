@@ -21,8 +21,9 @@
     <span class="stat">disk <b id="disk">–</b></span>
     <span class="stat">processes <b id="count">–</b></span>
     <span class="space"></span>
-    <span id="files-status" class="chip"></span>
-    <span id="signals-status" class="chip"></span>
+    <span id="files-status" class="chip warn" hidden></span>
+    <span id="signals-status" class="chip warn" hidden></span>
+    <button id="mode" class="chip" title="what this mode shows" hidden></button>
     <span id="link" class="chip warn">connecting</span>
   </div>
   <div class="row">
@@ -55,6 +56,7 @@
   <section id="events-box" class="grow"><h2 id="log-title">events</h2><ul id="log"></ul></section>
 </aside>
 
+<section id="klog-box" hidden><h2>kernel messages</h2><ul id="klog"></ul></section>
 <aside id="card" hidden></aside>
 <div id="tip" hidden></div>
 <div id="notice" hidden></div>

@@ -1,8 +1,8 @@
 // The panels: rankings and curves on the left, details on the right, search
 // and switches above, and a note at the pointer.
 
-import { app, key, $, bytes, count, element, shift, visit, view, HOME, ABOVE } from './stage.js';
-import { programs, top, describe, districtTitle, connected, corners, drawRoads } from './city.js';
+import { app, key, $, bytes, count, element, shift, visit, view, userName, HOME, ABOVE } from './stage.js';
+import { programs, top, describe, districtTitle, connected, corners, drawRoads, owners } from './city.js';
 import { files, hosts, describeThing, drawConnections, drawLog } from './traffic.js';
 import { points, toggle } from './timeline.js';
 import { setLevel, toggleMenu } from './details.js';
@@ -114,6 +114,11 @@ function programCard(program) {
   parts.push(element('div', `${districtTitle(program)}${program.service ? ' · ' + program.service : ''}`, 'muted'));
   parts.push(element('div', `${Math.round(program.cpu)}% CPU · ${bytes(program.rss * 1024)} · ${program.count} ` +
     `process${program.count === 1 ? '' : 'es'} · ${program.threads} threads${program.gpu > 0.2 ? ` · ${program.gpu.toFixed(1)}% graphics` : ''}`));
+  parts.push(element('div', owners(program), 'muted'));
+  if (app.mode === 'user' && !program.open && !program.ghost && program.district !== 'kernel') {
+    parts.push(element('div', 'Closed to you: its CPU use and memory are shown, but not its files, ' +
+      'connections or drive traffic. Root mode shows them.', 'closed'));
+  }
   const course = courses.get(program.name) ?? [];
   if (course.length > 1) {
     const canvas = element('canvas');
@@ -304,11 +309,29 @@ function hardware() {
     ['stalls cpu·mem·io', `${hw.kernel.pressureCpu} · ${hw.kernel.pressureMemory} · ${hw.kernel.pressureIo}%`],
     ['uptime', age(state.uptime)],
   ];
+  if (app.show.cpupower && hw.power.length) {
+    const watts = new Map(hw.power);
+    const of = name => (watts.has(name) ? `${watts.get(name).toFixed(1)} W` : '–');
+    facts.push(['processor power', of('package-0')], ['cores · graphics', `${of('core')} · ${of('uncore')}`]);
+    if (watts.has('psys')) facts.push(['whole machine', of('psys')]);
+  }
   $('hardware').replaceChildren(...facts.map(([name, value]) => {
     const row = element('div', undefined, 'fact');
     row.append(element('span', name), element('span', value));
     return row;
   }));
+}
+
+// What the kernel said, the newest last. Only root may read it.
+function kernelLog() {
+  const found = state.hw.log ?? [];
+  $('klog').replaceChildren(...found.slice(-7).map(([, level, at, text]) => {
+    const item = element('li', undefined, level <= 3 ? 'bad' : level === 4 ? 'warn' : '');
+    item.append(element('span', age(Math.max(state.uptime - at, 0)), 'muted'), document.createTextNode(text));
+    item.title = text;
+    return item;
+  }));
+  if (!found.length) $('klog').replaceChildren(element('li', 'nothing to report', 'muted'));
 }
 
 export function updatePanels(next) {
@@ -317,12 +340,40 @@ export function updatePanels(next) {
   sparks();
   processors();
   hardware();
+  kernelLog();
   $('host').textContent = state.host;
   $('cpu').textContent = `${Math.round(state.cpu)}%`;
   $('memory').textContent = `${bytes(state.memory.used * 1024)} of ${bytes(state.memory.total * 1024)}`;
   $('network').textContent = `↓${bytes(state.rates.received)}/s ↑${bytes(state.rates.sent)}/s`;
   $('disk').textContent = `r ${bytes(state.rates.read)}/s w ${bytes(state.rates.written)}/s`;
   $('count').textContent = `${state.processes.length}`;
+}
+
+// ---------------------------------------------------------------- the mode
+
+// What the mode in use can see, and what the other one would.
+function explainMode() {
+  const name = userName(app.uid);
+  const lines = app.mode === 'root' ? ['root mode',
+    'neops runs as root and shows the whole system: what other users and the system do, their command lines ' +
+      'and files, and what the kernel reports.',
+    `You are ${name}. What runs as root has a red edge.`,
+    'Anyone who has the address of this page can see all of it. The page cannot change anything.',
+  ] : ['user mode',
+    `neops runs as ${name}. Your own programs are shown in full.`,
+    'Of other users’ programs you see CPU use, memory and command lines, but not their files, connections ' +
+      'or drive traffic. They are grey.',
+    'Only root mode has signals, programs starting and ending, every file access, kernel messages and processor power.',
+    'For root mode, stop neops and start it again with sudo.',
+  ];
+  select({ kind: 'part', name: lines[0], lines });
+}
+$('mode').onclick = explainMode;
+
+export function showMode() {
+  document.body.classList.toggle('root', app.mode === 'root');
+  $('mode').textContent = app.mode === 'root' ? 'root mode ⓘ' : `user mode · ${userName(app.uid)} ⓘ`;
+  $('mode').hidden = false;
 }
 
 // --------------------------------------------------------------------- looks
@@ -434,6 +485,7 @@ export function tip(thing, x, y) {
   let lines;
   if (thing.kind === 'process') {
     lines = [`${thing.program.name}  ${thing.pid}`, `${thing.cpu}% CPU · ${bytes(thing.rss * 1024)} · ${thing.threads} threads · state ${thing.state}`,
+      `${thing.uid === app.uid ? 'yours' : `runs as ${userName(thing.uid)}`}${thing.open ? '' : ' · closed to you'}`,
       ...(thing.gpu > 0.2 ? [`${thing.gpu}% graphics`] : [])];
   } else if (thing.kind === 'program') lines = describe(thing);
   else if (thing.kind === 'part') lines = thing.lines;

@@ -71,6 +71,7 @@ struct Known {
     ticks: u64,
     /// Bytes read from and written to drives so far.
     io: Option<(u64, u64)>,
+    uid: u32,
 }
 
 /// What `/proc/<pid>/io` says went from and to drives.
@@ -158,11 +159,20 @@ impl Collector {
                 ),
                 _ => (0.0, 0.0),
             };
-            let program = match before {
-                Some(before) => before.program,
-                None if stat.kernel_thread => KERNEL.to_string(),
-                None => process::read_process(pid, uptime)
-                    .map_or(stat.name.clone(), |p| program_name(&p.command)),
+            // A daemon may give up its rights without starting anew, so the
+            // user is looked up again now and then.
+            let (program, uid) = match before {
+                Some(before) if !self.round.is_multiple_of(16) || stat.kernel_thread => {
+                    (before.program, before.uid)
+                }
+                _ if stat.kernel_thread => (KERNEL.to_string(), 0),
+                before => match process::read_process(pid, uptime) {
+                    Some(p) => (
+                        before.map_or_else(|| program_name(&p.command), |b| b.program),
+                        p.uid,
+                    ),
+                    None => (stat.name.clone(), 0),
+                },
             };
             members.push(Member {
                 pid,
@@ -176,6 +186,9 @@ impl Collector {
                 read,
                 written,
                 age: (uptime - stat.start as f64 / TICKS_PER_SECOND as f64).max(0.0) as u64,
+                uid,
+                // What we may not look into does not tell its drive traffic.
+                open: io.is_some(),
             });
             known.insert(
                 pid,
@@ -185,6 +198,7 @@ impl Collector {
                     program,
                     ticks: stat.ticks,
                     io,
+                    uid,
                 },
             );
         }
@@ -495,6 +509,8 @@ mod tests {
             read: 0.0,
             written: 0.0,
             age: 0,
+            uid: 0,
+            open: true,
         };
         let mut collector = Collector::new();
         let mut file = fs::File::open(&path).unwrap();

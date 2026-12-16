@@ -84,6 +84,10 @@ pub struct Member {
     pub written: f64,
     /// Seconds since it started.
     pub age: u64,
+    /// The user it runs as.
+    pub uid: u32,
+    /// Whether we may look at its files and drive traffic.
+    pub open: bool,
 }
 
 #[derive(Debug, Clone, Default)]
