@@ -7,6 +7,7 @@ import { files, hosts, describeThing, drawConnections, drawLog } from './traffic
 import { points, toggle } from './timeline.js';
 import { setLevel, toggleMenu } from './details.js';
 import { setThreads, findable, driverField } from './deep.js';
+import { inspect, inspectorKey } from './inspect.js';
 
 // ------------------------------------------------------------------ choosing
 
@@ -32,6 +33,15 @@ export function positionOf(thing) {
 
 let detail = null;
 let picked = null;
+
+// Looks at one process of a program up close: the one meant, or else the one
+// that has used the most processor time lately.
+function dig(program) {
+  if (!program) return;
+  const busiest = [...program.processes].sort((a, b) => b.cpu - a.cpu || b.rss - a.rss)[0];
+  const chosen = program.processes.some(p => p.pid === picked) ? picked : busiest?.pid;
+  if (chosen) inspect(chosen);
+}
 
 export function select(thing) {
   // A tower stands for its program; the card marks which one was meant.
@@ -139,8 +149,11 @@ function programCard(program) {
   } else {
     parts.push(element('h2', 'processes'));
     for (const p of detail.processes) {
-      parts.push(line(`${p.pid} ${p.user} ${p.state}`, p.command, `${bytes(p.memory * 1024)} · ${age(p.age)}`,
-        `${p.command}\nprogram: ${p.program || 'not visible'}\nfolder: ${p.folder || 'not visible'}`, '', p.pid === picked));
+      const made = line(`${p.pid} ${p.user} ${p.state}`, p.command, `${bytes(p.memory * 1024)} · ${age(p.age)}`,
+        `click to inspect\n${p.command}\nprogram: ${p.program || 'not visible'}\nfolder: ${p.folder || 'not visible'}`, '', p.pid === picked);
+      made.classList.add('link');
+      made.onclick = () => inspect(p.pid);
+      parts.push(made);
     }
     if (detail.more) parts.push(element('div', `and ${detail.more} more`, 'muted'));
     if (detail.threads.length) parts.push(element('h2', `threads (${detail.threadCount})`));
@@ -179,7 +192,10 @@ export function showCard() {
     const made = programCard(thing);
     const track = element('button', made.followed ? 'following' : 'follow', made.followed ? 'on' : '');
     track.onclick = () => follow(thing);
-    actions.append(track);
+    const look = element('button', 'inspect');
+    look.title = 'what its process does, up close (key I)';
+    look.onclick = () => dig(thing);
+    actions.append(look, track);
     parts = made.parts;
   } else {
     const lines = thing.kind === 'part' ? thing.lines : describeThing(thing);
@@ -458,10 +474,12 @@ $('search').addEventListener('keydown', event => {
 
 addEventListener('keydown', event => {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (app.inspecting) return inspectorKey(event);
   const pressed = event.key.toLowerCase();
   if (pressed === '0') view(HOME, allCorners());
   else if (pressed === 't') view(ABOVE, allCorners());
   else if (pressed === 'p') bare();
+  else if (pressed === 'i' && app.selected?.kind === 'program') dig(app.selected);
   else if (pressed === 'd') toggleMenu();
   else if (['1', '2', '3'].includes(pressed)) setLevel(Number(pressed) - 1);
   else if (pressed === 'f' && app.selected?.kind === 'program') follow(app.selected);

@@ -289,6 +289,7 @@ impl Trace {
             let gone = name
                 .to_string_lossy()
                 .strip_prefix("neops-")
+                .and_then(|rest| rest.split('-').next())
                 .is_some_and(|pid| !PathBuf::from("/proc").join(pid).exists());
             if gone {
                 let _ = fs::remove_dir(entry.path());

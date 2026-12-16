@@ -220,6 +220,26 @@ The server keeps the last 15 minutes (at most 96 MB) in memory, and nothing on
 disk. Files, threads and command lines of processes can only be read for the
 present, not for the past.
 
+### Inspecting a process
+
+Select a program and press `I`, use `inspect` on its card, or click one of its
+processes there. The inspector covers the city and shows:
+
+- **right now**: what each thread is doing, in words
+- **live story** (root mode): every file opened, read or written, data sent and
+  received, programs started and signals sent, as they happen. In user mode
+  this is **what changed**, looked up once a second.
+- **holds open**: connections, files, pipes and devices
+- the course of its processor, memory, drive and network use over the last
+  minutes, and the processes that started it and that it started
+
+For the live story neops follows that one process with the kernel's tracing.
+The process is not stopped, and only names, addresses and sizes are kept, never
+what is read or sent. `Backspace` goes back, space pauses, `Esc` returns to the
+city.
+
+### Modes
+
 There are two modes, decided by how neops was started. The page names the one
 in use; click the name to see what it shows.
 

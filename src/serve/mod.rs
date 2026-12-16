@@ -2,14 +2,18 @@
 //! computer, and its readings are only given to who has the key from the
 //! terminal. It cannot change anything.
 
+mod calls;
 mod detail;
 mod feed;
 mod hardware;
 mod history;
 mod http;
+mod inspect;
 mod json;
 mod kmsg;
+mod story;
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, Read};
 use std::net::{Ipv4Addr, TcpListener};
@@ -21,10 +25,11 @@ use std::time::{Duration, Instant};
 
 use crate::live::terminal;
 use crate::process;
-use crate::watch::events::Message;
+use crate::watch::events::{Event, Message};
 use crate::watch::{collect, kernel};
 use feed::Feed;
 use history::{History, Kind};
+use story::Story;
 
 pub const DEFAULT_PORT: u16 = 7420;
 /// Connections served at the same time.
@@ -39,6 +44,9 @@ pub struct Shared {
     feed: Mutex<Feed>,
     history: Mutex<History>,
     started: Instant,
+    root: bool,
+    /// The tracing of the process that is looked at, in root mode.
+    story: Mutex<Option<Story>>,
     /// Which sources work, and the latest state of the machine.
     latest: Mutex<(Arc<str>, Option<Arc<str>>)>,
     viewers: Mutex<Vec<SyncSender<Arc<str>>>>,
@@ -82,6 +90,31 @@ impl Shared {
         lock(&self.history).replay(from, to)
     }
 
+    /// Everything about one process: what it is doing, what it has done and,
+    /// in root mode, what it does from call to call.
+    fn inspect(&self, pid: u32, after: u64) -> String {
+        let Some(mut fields) = inspect::read(pid) else {
+            return json::object(&[("gone", "true".to_string())]);
+        };
+        fields.push(("t", self.now().to_string()));
+        fields.push(("history", lock(&self.history).process(pid, after)));
+        if self.root {
+            let mut story = lock(&self.story);
+            if !story.as_ref().is_some_and(|s| s.pid == pid && s.running()) {
+                // The one before has to be gone first.
+                *story = None;
+                match Story::start(pid, self.started) {
+                    Ok(started) => *story = Some(started),
+                    Err(e) => fields.push(("untraced", json::string(&e.to_string()))),
+                }
+            }
+            if let Some(story) = story.as_mut() {
+                fields.push(("story", story.read()));
+            }
+        }
+        json::object(&fields)
+    }
+
     fn broadcast(&self, message: &Arc<str>) {
         lock(&self.viewers).retain(|viewer| {
             // A slow viewer misses a message instead of holding up the rest.
@@ -98,13 +131,19 @@ fn distribute(shared: &Shared, receiver: Receiver<Message>, stop: &AtomicBool) {
     let mut sent = Instant::now();
     // The history keeps one state a second.
     let mut kept = None;
+    // What each process sent and received since then.
+    let mut traffic: HashMap<u32, (u64, u64)> = HashMap::new();
     while !stop.load(Ordering::Relaxed) {
         match receiver.recv_timeout(PULSE) {
             Ok(Message::Census(census)) => {
                 let at = shared.now();
+                let keep = kept.is_none_or(|k| at >= k + 900);
+                if keep {
+                    lock(&shared.history).track(at, &census.processes, &mut traffic);
+                }
                 let (state, point) = lock(&shared.feed).census(census, at);
                 let message = framed("state", &state);
-                if kept.is_none_or(|k| at >= k + 900) {
+                if keep {
                     kept = Some(at);
                     let mut history = lock(&shared.history);
                     history.add(at, Kind::State, state.into());
@@ -113,7 +152,20 @@ fn distribute(shared: &Shared, receiver: Receiver<Message>, stop: &AtomicBool) {
                 lock(&shared.latest).1 = Some(message.clone());
                 shared.broadcast(&message);
             }
-            Ok(Message::Event(event)) => lock(&shared.feed).event(event),
+            Ok(Message::Event(event)) => {
+                if let Event::Network {
+                    who,
+                    sent,
+                    received,
+                    ..
+                } = &event
+                {
+                    let total = traffic.entry(who.pid).or_default();
+                    total.0 += sent;
+                    total.1 += received;
+                }
+                lock(&shared.feed).event(event);
+            }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
@@ -187,6 +239,8 @@ pub fn run(port: u16) -> io::Result<()> {
         feed: Mutex::new(Feed::new()),
         history: Mutex::default(),
         started: Instant::now(),
+        root,
+        story: Mutex::default(),
         latest: Mutex::new((framed("hello", &hello), None)),
         viewers: Mutex::default(),
     });
@@ -246,6 +300,8 @@ pub fn run(port: u16) -> io::Result<()> {
     // Waits for the sources, so that the kernel tracing is removed again.
     println!("\nstopping");
     stop.store(true, Ordering::Relaxed);
+    // Removes the call tracing, if a process is being looked at.
+    lock(&shared.story).take();
     for thread in threads {
         let _ = thread.join();
     }

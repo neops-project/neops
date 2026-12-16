@@ -18,12 +18,14 @@ let framed = false;
 // `jump` is set for a reading that does not follow on the one shown before.
 function setState(state, jump = false) {
   setCity(state, jump);
-  setMachine(state, jump ? null : send);
-  setDeep(state, !jump);
+  // Nothing new flies while the city is covered.
+  const still = jump || app.inspecting;
+  setMachine(state, still ? null : send);
+  setDeep(state, !still);
   setPeers(state.peers);
   remember(state);
   updatePanels(state);
-  if (!jump) work();
+  if (!still) work();
   drawConnections();
   drawLog();
   // Once the city is built, stand where all of it can be seen.
@@ -89,7 +91,7 @@ function connect() {
   });
   source.addEventListener('events', message => {
     // A hidden page does not draw, so nothing may pile up.
-    if (!app.replaying && !document.hidden) events(JSON.parse(message.data));
+    if (!app.replaying && !document.hidden && !app.inspecting) events(JSON.parse(message.data));
   });
   connectTimeline({ apply: { state: setState, events }, restart });
 }
@@ -146,6 +148,12 @@ let pointed = 0;
 let slow = 0;
 
 function animate(now) {
+  // The city is not drawn while the inspector covers it.
+  if (app.inspecting) {
+    before = now;
+    requestAnimationFrame(animate);
+    return;
+  }
   // Motion is slowed down when frames are slow, but the past is replayed by
   // the clock.
   const elapsed = Math.max(now - before, 0) / 1000;

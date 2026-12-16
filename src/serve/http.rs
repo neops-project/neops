@@ -9,7 +9,7 @@ use std::time::Duration;
 use super::{detail, hardware, Shared};
 
 /// The page and its parts, which are built into neops.
-const FILES: [(&str, &str, &str); 11] = [
+const FILES: [(&str, &str, &str); 12] = [
     ("/", "text/html", include_str!("assets/index.html")),
     ("/style.css", "text/css", include_str!("assets/style.css")),
     ("/main.js", SCRIPT, include_str!("assets/main.js")),
@@ -21,6 +21,7 @@ const FILES: [(&str, &str, &str); 11] = [
     ("/timeline.js", SCRIPT, include_str!("assets/timeline.js")),
     ("/details.js", SCRIPT, include_str!("assets/details.js")),
     ("/deep.js", SCRIPT, include_str!("assets/deep.js")),
+    ("/inspect.js", SCRIPT, include_str!("assets/inspect.js")),
 ];
 const SCRIPT: &str = "text/javascript";
 const THREE: &str = include_str!("assets/vendor/three.module.min.js");
@@ -175,7 +176,9 @@ pub fn handle(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
             let controls = CONTROLS.replace("from 'three'", "from './three.module.min.js'");
             respond(&mut stream, "200 OK", SCRIPT, &controls)
         }
-        "/events" | "/program" | "/timeline" | "/replay" | "/inventory" if !allowed() => {
+        "/events" | "/program" | "/timeline" | "/replay" | "/inventory" | "/inspect"
+            if !allowed() =>
+        {
             respond(&mut stream, "401 Unauthorized", "text/plain", "")
         }
         "/events" => stream_events(&mut stream, shared),
@@ -183,6 +186,13 @@ pub fn handle(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
             let name = value(&request.query, "name").unwrap_or_default();
             let pids = shared.members(&name);
             let body = detail::read(&name, &pids);
+            respond(&mut stream, "200 OK", json, &body)
+        }
+        "/inspect" => {
+            let Some(pid) = number("pid").and_then(|p| u32::try_from(p).ok()) else {
+                return respond(&mut stream, "400 Bad Request", "text/plain", "");
+            };
+            let body = shared.inspect(pid, number("after").unwrap_or(0));
             respond(&mut stream, "200 OK", json, &body)
         }
         "/inventory" => respond(&mut stream, "200 OK", json, &hardware::inventory()),

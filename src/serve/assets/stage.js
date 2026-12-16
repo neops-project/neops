@@ -14,6 +14,8 @@ export const app = {
   // Set while looking at the past.
   replaying: false,
   paused: false,
+  // Set while one process is looked at up close, which covers the city.
+  inspecting: false,
   look: 'normal',
   // What is shown; details.js fills this.
   show: {},

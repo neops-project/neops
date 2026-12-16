@@ -1,9 +1,10 @@
 //! The last minutes, so that the browser can go back and look again.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use super::json;
+use crate::watch::events::Member;
 
 /// How far back it goes.
 const SPAN: u64 = 15 * 60 * 1000;
@@ -24,6 +25,26 @@ struct Entry {
     data: Arc<str>,
 }
 
+/// How long what an ended process did is still kept.
+const GONE: u64 = 60 * 1000;
+
+/// One process at one moment. Small, as there are many of them.
+struct Sample {
+    at: u64,
+    cpu: f32,
+    rss: u32,
+    threads: u32,
+    /// Bytes a second: from and to drives, and over the network.
+    rates: [f32; 4],
+}
+
+#[derive(Default)]
+struct Track {
+    age: u64,
+    seen: u64,
+    samples: VecDeque<Sample>,
+}
+
 /// What the timeline draws for one moment.
 pub struct Point {
     pub at: u64,
@@ -40,6 +61,8 @@ pub struct History {
     entries: VecDeque<Entry>,
     points: VecDeque<Point>,
     bytes: usize,
+    processes: HashMap<u32, Track>,
+    tracked: u64,
 }
 
 impl History {
@@ -53,6 +76,60 @@ impl History {
             self.bytes -= oldest.data.len();
             self.entries.pop_front();
         }
+    }
+
+    /// Keeps the course of each process. `traffic` is what each received and
+    /// sent since the last time.
+    pub fn track(&mut self, at: u64, members: &[Member], traffic: &mut HashMap<u32, (u64, u64)>) {
+        let seconds = (at.saturating_sub(self.tracked) as f32 / 1000.0).max(0.1);
+        self.tracked = at;
+        for m in members {
+            let track = self.processes.entry(m.pid).or_default();
+            // The number has been given to a new process.
+            if m.age < track.age {
+                track.samples.clear();
+            }
+            (track.age, track.seen) = (m.age, at);
+            let (sent, received) = traffic.remove(&m.pid).unwrap_or_default();
+            track.samples.push_back(Sample {
+                at,
+                cpu: m.cpu_percent as f32,
+                rss: m.rss_kib as u32,
+                threads: m.threads,
+                rates: [
+                    m.read as f32,
+                    m.written as f32,
+                    received as f32 / seconds,
+                    sent as f32 / seconds,
+                ],
+            });
+            while track.samples.front().is_some_and(|s| s.at + SPAN < at) {
+                track.samples.pop_front();
+            }
+        }
+        traffic.clear();
+        self.processes.retain(|_, track| track.seen + GONE >= at);
+    }
+
+    /// The course of one process after the moment `after`.
+    pub fn process(&self, pid: u32, after: u64) -> String {
+        let samples = self.processes.get(&pid).map(|t| &t.samples);
+        json::list(
+            samples
+                .into_iter()
+                .flatten()
+                .filter(|s| s.at > after)
+                .map(|s| {
+                    let mut values = vec![
+                        s.at.to_string(),
+                        json::number(f64::from(s.cpu)),
+                        s.rss.to_string(),
+                        s.threads.to_string(),
+                    ];
+                    values.extend(s.rates.map(|r| json::number(f64::from(r))));
+                    json::list(values)
+                }),
+        )
     }
 
     pub fn point(&mut self, point: Point) {

@@ -69,6 +69,52 @@ body.root header { border-top: 2px solid #c4243d; }
 #klog li.bad { color: #ff6b7d; }
 #card .closed { color: #ffcf5e; margin-top: 4px; }
 #menu label.off { opacity: 0.4; cursor: default; }
+#card .line.link { cursor: pointer; }
+#card .line.link:hover { background: #1d2c52; }
+
+#inspector {
+  position: fixed;
+  top: 64px;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 4;
+  background: #060912;
+  box-shadow: 0 -4px 0 #060912;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) 150px;
+  gap: 8px;
+  padding: 8px;
+}
+body.root #inspector { top: 66px; }
+#inspector section, #inspect-top { background: #0b1122; border: 1px solid #1c2842; border-radius: 6px; padding: 8px 10px; }
+#inspector .title { display: flex; align-items: baseline; gap: 12px; }
+#inspector h1 { font-size: 18px; color: #fff; }
+#inspector .actions { margin-left: auto; display: flex; gap: 4px; }
+#inspector .command { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+#inspector .family { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; }
+#inspector .middle { display: grid; grid-template-columns: 1fr 1.25fr 0.8fr; gap: 8px; min-height: 0; }
+#inspector .middle section { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+#inspector .body { overflow: auto; flex: 1; }
+#inspector .summary { color: #93a3c4; margin-bottom: 6px; }
+#inspector .warning { color: #ffcf5e; }
+#inspector p { margin-top: 8px; }
+#inspector h3 { font-size: 11px; color: #7fb0ff; font-weight: normal; margin: 8px 0 2px; }
+.thread { display: grid; grid-template-columns: 130px 1fr 40px; gap: 8px; padding: 2px 0; border-top: 1px solid #141d33; }
+.thread span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread .words { color: #93a3c4; white-space: normal; }
+.thread.busy .words { color: #fff0a0; }
+.thread .share { text-align: right; }
+.deed { display: grid; grid-template-columns: 34px 7px 1fr auto; gap: 7px; align-items: center; padding: 1px 0; }
+.deed i { margin: 0; }
+.deed .words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deed .when { text-align: right; }
+.failed { color: #ff6b7d; }
+.held { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: ltr; }
+#inspector .course { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; min-height: 0; }
+#inspector .course section { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+#inspector .course h2 span:last-child { letter-spacing: 0; text-transform: none; }
+#inspector canvas { flex: 1; min-height: 0; width: 100%; }
 
 button {
   font: inherit;
