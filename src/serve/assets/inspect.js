@@ -207,7 +207,10 @@ async function poll() {
   for (const name of [...VIEWS, 'flame']) if (found[name]) extra[name] = found[name];
   if (found.flame || found.unsampled) extra.unsampled = found.unsampled;
   data = found;
-  samples.push(...found.history);
+  // Two looks under way at once are answered with the same stretch.
+  for (const sample of found.history) {
+    if (!samples.length || sample[0] > samples[samples.length - 1][0]) samples.push(sample);
+  }
   while (samples.length && samples[0][0] < found.t - 15 * 60 * 1000) samples.shift();
   render();
 }
