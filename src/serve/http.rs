@@ -1,0 +1,205 @@
+//! A very small web server, only for this computer. It only answers `GET`.
+
+use std::io::{self, Read, Write};
+use std::net::TcpStream;
+use std::sync::mpsc::{sync_channel, RecvTimeoutError};
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::{detail, Shared};
+
+const PAGE: &str = include_str!("assets/index.html");
+const STYLE: &str = include_str!("assets/style.css");
+const APP: &str = include_str!("assets/app.js");
+const THREE: &str = include_str!("assets/vendor/three.module.min.js");
+const CONTROLS: &str = include_str!("assets/vendor/OrbitControls.js");
+
+/// The browser may load only what this server sends, and nobody may frame it.
+const PROTECTION: &str = "Content-Security-Policy: default-src 'none'; script-src 'self'; \
+style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'\r\n\
+X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\n";
+
+pub struct Request {
+    pub path: String,
+    pub query: String,
+    pub host: String,
+    pub origin: Option<String>,
+}
+
+pub fn parse(text: &str) -> Option<Request> {
+    let mut lines = text.split("\r\n");
+    let mut first = lines.next()?.split(' ');
+    if first.next()? != "GET" {
+        return None;
+    }
+    let target = first.next()?;
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let mut request = Request {
+        path: path.to_string(),
+        query: query.to_string(),
+        host: String::new(),
+        origin: None,
+    };
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        match name.to_ascii_lowercase().as_str() {
+            "host" => request.host = value.trim().to_string(),
+            "origin" => request.origin = Some(value.trim().to_string()),
+            _ => {}
+        }
+    }
+    Some(request)
+}
+
+/// Only requests that are addressed to this computer by name. A web page that
+/// points its own domain here would carry that domain instead.
+pub fn is_local(request: &Request, port: u16) -> bool {
+    let allowed = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
+    let own_origin = request
+        .origin
+        .as_ref()
+        .is_none_or(|o| o.strip_prefix("http://") == Some(&request.host));
+    allowed.contains(&request.host) && own_origin
+}
+
+/// A value in the query, with `%xx` decoded.
+pub fn value(query: &str, name: &str) -> Option<String> {
+    let raw = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))?;
+    let mut bytes = Vec::new();
+    let mut rest = raw.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        let code = |t: &[u8]| u8::from_str_radix(std::str::from_utf8(t.get(..2)?).ok()?, 16).ok();
+        match code(tail).filter(|_| byte == b'%') {
+            Some(decoded) => {
+                bytes.push(decoded);
+                rest = &tail[2..];
+            }
+            None => {
+                bytes.push(byte);
+                rest = tail;
+            }
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// Compares without telling by the time taken how much was right.
+pub fn same(a: &str, b: &str) -> bool {
+    let differences = a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y));
+    a.len() == b.len() && differences == 0
+}
+
+fn respond(stream: &mut TcpStream, status: &str, kind: &str, body: &str) -> io::Result<()> {
+    let head = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}; charset=utf-8\r\n\
+         Content-Length: {}\r\n{PROTECTION}Connection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(body.as_bytes())
+}
+
+fn read_request(stream: &mut TcpStream) -> io::Result<String> {
+    let mut bytes = Vec::new();
+    let mut part = [0; 1024];
+    while !bytes.windows(4).any(|w| w == b"\r\n\r\n") {
+        let read = stream.read(&mut part)?;
+        if read == 0 || bytes.len() > 8192 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        bytes.extend_from_slice(&part[..read]);
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Sends what happens as it happens, until the browser goes away.
+fn stream_events(stream: &mut TcpStream, shared: &Shared) -> io::Result<()> {
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n{PROTECTION}\
+         Connection: close\r\n\r\n"
+    );
+    stream.write_all(head.as_bytes())?;
+    let (sender, receiver) = sync_channel::<Arc<str>>(32);
+    // What a new viewer needs right away.
+    let first = shared.join(sender);
+    for message in first {
+        stream.write_all(message.as_bytes())?;
+    }
+    loop {
+        match receiver.recv_timeout(Duration::from_secs(10)) {
+            Ok(message) => stream.write_all(message.as_bytes())?,
+            // Notices when nobody listens anymore.
+            Err(RecvTimeoutError::Timeout) => stream.write_all(b": still here\n\n")?,
+            Err(RecvTimeoutError::Disconnected) => return Ok(()),
+        }
+    }
+}
+
+pub fn handle(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(10)))?;
+    let text = read_request(&mut stream)?;
+    let Some(request) = parse(&text) else {
+        return respond(&mut stream, "405 Method Not Allowed", "text/plain", "");
+    };
+    if !is_local(&request, shared.port) {
+        return respond(&mut stream, "403 Forbidden", "text/plain", "");
+    }
+    let script = "text/javascript";
+    // The page and its parts say nothing about the machine; its readings do.
+    let allowed = || value(&request.query, "k").is_some_and(|k| same(&k, &shared.token));
+    match request.path.as_str() {
+        "/" => respond(&mut stream, "200 OK", "text/html", PAGE),
+        "/style.css" => respond(&mut stream, "200 OK", "text/css", STYLE),
+        "/app.js" => respond(&mut stream, "200 OK", script, APP),
+        "/three.module.min.js" => respond(&mut stream, "200 OK", script, THREE),
+        "/OrbitControls.js" => {
+            let controls = CONTROLS.replace("from 'three'", "from './three.module.min.js'");
+            respond(&mut stream, "200 OK", script, &controls)
+        }
+        "/events" | "/program" if !allowed() => {
+            respond(&mut stream, "401 Unauthorized", "text/plain", "")
+        }
+        "/events" => stream_events(&mut stream, shared),
+        "/program" => {
+            let name = value(&request.query, "name").unwrap_or_default();
+            let pids = shared.members(&name);
+            let body = detail::read(&name, &pids);
+            respond(&mut stream, "200 OK", "application/json", &body)
+        }
+        _ => respond(&mut stream, "404 Not Found", "text/plain", ""),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(text: &str) -> Request {
+        parse(text).unwrap()
+    }
+
+    #[test]
+    fn answers_only_local_names() {
+        let own = "GET /events?k=ab HTTP/1.1\r\nHost: localhost:7\r\n\r\n";
+        assert!(is_local(&request(own), 7));
+        assert!(!is_local(&request(own), 8));
+        let rebound = "GET / HTTP/1.1\r\nHost: evil.example:7\r\n\r\n";
+        assert!(!is_local(&request(rebound), 7));
+        let foreign = "GET / HTTP/1.1\r\nHost: 127.0.0.1:7\r\nOrigin: http://evil.example\r\n\r\n";
+        assert!(!is_local(&request(foreign), 7));
+        assert!(parse("POST / HTTP/1.1\r\n\r\n").is_none());
+    }
+
+    #[test]
+    fn reads_query_values() {
+        assert_eq!(value("k=1&name=a%20b%2F%C3%A9", "name").unwrap(), "a b/é");
+        assert_eq!(value("k=1", "name"), None);
+        assert_eq!(value("name=100%", "name").unwrap(), "100%");
+        assert!(same("abc", "abc") && !same("abc", "abd") && !same("abc", "ab"));
+    }
+}

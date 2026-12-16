@@ -1,0 +1,189 @@
+//! The machine as a city in a web browser. The server only listens on this
+//! computer, and its readings are only given to who has the key from the
+//! terminal. It cannot change anything.
+
+mod detail;
+mod feed;
+mod http;
+mod json;
+
+use std::fs::File;
+use std::io::{self, Read};
+use std::net::{Ipv4Addr, TcpListener};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::live::terminal;
+use crate::watch::events::Message;
+use crate::watch::{collect, kernel};
+use feed::Feed;
+
+pub const DEFAULT_PORT: u16 = 7420;
+/// Connections served at the same time.
+const CONNECTIONS: usize = 32;
+/// How often collected events are sent on.
+const PULSE: Duration = Duration::from_millis(200);
+
+/// What the connections need.
+pub struct Shared {
+    port: u16,
+    token: String,
+    feed: Mutex<Feed>,
+    /// Which sources work, and the latest state of the machine.
+    latest: Mutex<(Arc<str>, Option<Arc<str>>)>,
+    viewers: Mutex<Vec<SyncSender<Arc<str>>>>,
+}
+
+/// A thread that panicked while holding a lock must not stop the others.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// One message of an event stream.
+fn framed(name: &str, data: &str) -> Arc<str> {
+    format!("event: {name}\ndata: {data}\n\n").into()
+}
+
+impl Shared {
+    /// Adds a viewer and returns what it needs to start with.
+    fn join(&self, viewer: SyncSender<Arc<str>>) -> Vec<Arc<str>> {
+        let latest = lock(&self.latest);
+        lock(&self.viewers).push(viewer);
+        [Some(latest.0.clone()), latest.1.clone()]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    fn members(&self, program: &str) -> Vec<u32> {
+        lock(&self.feed).members(program)
+    }
+
+    fn broadcast(&self, message: &Arc<str>) {
+        lock(&self.viewers).retain(|viewer| {
+            // A slow viewer misses a message instead of holding up the rest.
+            !matches!(
+                viewer.try_send(message.clone()),
+                Err(TrySendError::Disconnected(_))
+            )
+        });
+    }
+}
+
+/// Passes on what the sources report.
+fn distribute(shared: &Shared, receiver: Receiver<Message>, stop: &AtomicBool) {
+    let mut sent = Instant::now();
+    while !stop.load(Ordering::Relaxed) {
+        match receiver.recv_timeout(PULSE) {
+            Ok(Message::Census(census)) => {
+                let state = lock(&shared.feed).census(census);
+                let message = framed("state", &state);
+                lock(&shared.latest).1 = Some(message.clone());
+                shared.broadcast(&message);
+            }
+            Ok(Message::Event(event)) => lock(&shared.feed).event(event),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        if sent.elapsed() >= PULSE {
+            sent = Instant::now();
+            let events = lock(&shared.feed).events();
+            if let Some(events) = events {
+                shared.broadcast(&framed("events", &events));
+            }
+        }
+    }
+}
+
+/// A key that cannot be guessed.
+fn token() -> io::Result<String> {
+    let mut bytes = [0; 16];
+    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Serves until interrupted.
+pub fn run(port: u16) -> io::Result<()> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!("cannot listen on port {port}: {e} (choose another with --port)"),
+        )
+    })?;
+    listener.set_nonblocking(true)?;
+    terminal::catch_quit_signals();
+
+    let (sender, receiver) = sync_channel(16384);
+    let stop = Arc::new(AtomicBool::new(false));
+    let kernel = kernel::start(&sender, &stop);
+    let status = |status: &kernel::Status| match status {
+        Ok(()) => "null".to_string(),
+        Err(reason) => json::string(reason),
+    };
+    let hello = json::object(&[
+        ("files", status(&kernel.files)),
+        ("signals", status(&kernel.signals)),
+    ]);
+    let shared = Arc::new(Shared {
+        port,
+        token: token()?,
+        feed: Mutex::new(Feed::new()),
+        latest: Mutex::new((framed("hello", &hello), None)),
+        viewers: Mutex::default(),
+    });
+
+    let mut threads = kernel.threads;
+    let collector = collect::Collector::new();
+    let stopping = stop.clone();
+    threads.push(thread::spawn(move || {
+        collect::run(collector, sender, stopping)
+    }));
+    let (hub, stopping) = (shared.clone(), stop.clone());
+    threads.push(thread::spawn(move || distribute(&hub, receiver, &stopping)));
+
+    println!("The city is running. Open this address in your browser:\n");
+    println!("  http://127.0.0.1:{port}/#{}\n", shared.token);
+    let say = |name: &str, status: &kernel::Status| match status {
+        Ok(()) => println!("  {name}: all processes"),
+        Err(reason) => println!("  {name}: not fully visible ({reason})"),
+    };
+    say("file access", &kernel.files);
+    say("signals", &kernel.signals);
+    println!("\nOnly this computer can reach it. Press Ctrl-C to stop.");
+
+    let open = Arc::new(AtomicUsize::new(0));
+    while !terminal::quit_requested() {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                if open.load(Ordering::Relaxed) >= CONNECTIONS {
+                    continue;
+                }
+                open.fetch_add(1, Ordering::Relaxed);
+                let (shared, open) = (shared.clone(), open.clone());
+                thread::spawn(move || {
+                    // Some systems hand down the listener's non-blocking mode.
+                    if stream.set_nonblocking(false).is_ok() {
+                        // A browser closing its connection is not worth a word.
+                        let _ = http::handle(stream, &shared);
+                    }
+                    open.fetch_sub(1, Ordering::Relaxed);
+                });
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(_) => thread::sleep(Duration::from_millis(500)),
+        }
+    }
+
+    // Waits for the sources, so that the kernel tracing is removed again.
+    println!("\nstopping");
+    stop.store(true, Ordering::Relaxed);
+    for thread in threads {
+        let _ = thread.join();
+    }
+    Ok(())
+}

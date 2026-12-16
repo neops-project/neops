@@ -3,10 +3,6 @@
 
 mod braille;
 mod camera;
-mod collect;
-mod events;
-mod kernel;
-mod netlink;
 mod scene;
 mod world;
 
@@ -19,6 +15,7 @@ use std::time::{Duration, Instant};
 use super::input::Key as Press;
 use crate::canvas::Rect;
 use crate::ui::*;
+use crate::watch::{collect, events, kernel};
 use camera::Camera;
 use events::Message;
 pub use world::Key;

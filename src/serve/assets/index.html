@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>neops city</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="labels"></div>
+
+<header>
+  <span class="brand">◆ neops city</span>
+  <span id="host"></span>
+  <span class="stat">CPU <b id="cpu">–</b></span>
+  <span class="stat">memory <b id="memory">–</b></span>
+  <span class="stat">network <b id="network">–</b></span>
+  <span class="stat">disk <b id="disk">–</b></span>
+  <span class="space"></span>
+  <span id="files-status" class="chip"></span>
+  <span id="signals-status" class="chip"></span>
+  <span id="link" class="chip warn">connecting</span>
+  <button id="reset" title="key 0">reset</button>
+  <button id="top" title="key T">above</button>
+  <button id="freeze" title="space">freeze</button>
+</header>
+
+<aside id="card" hidden></aside>
+<div id="notice" hidden></div>
+<ul id="log"></ul>
+
+<footer>
+  <span><i class="read"></i>read</span>
+  <span><i class="write"></i>write</span>
+  <span><i class="in"></i>network in</span>
+  <span><i class="out"></i>network out</span>
+  <span><i class="talk"></i>between programs</span>
+  <span><i class="cpu"></i>CPU work</span>
+  <span><i class="signal"></i>signal</span>
+  <span class="help">drag: turn · right-drag: move · wheel: zoom · click: details · double-click: fly there</span>
+</footer>
+</body>
+</html>

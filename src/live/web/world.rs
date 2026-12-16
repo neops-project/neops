@@ -4,10 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::net::IpAddr;
 
-use super::collect::KERNEL;
-use super::events::{signal_name, Census, Event, Who};
 use crate::display::format_memory;
 use crate::sockets::port_name;
+use crate::watch::collect::KERNEL;
+use crate::watch::events::{signal_name, Census, Event, Who};
 
 /// How long things stay after they were last used.
 const FILE_STAYS: f64 = 8.0;
@@ -577,7 +577,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::live::web::events::Member;
+    use crate::watch::events::Member;
 
     fn member(pid: u32, ppid: u32, program: &str, cpu: f64) -> Member {
         Member {

@@ -4,11 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::braille::Dots;
 use super::camera::Camera;
-use super::events::signal_name;
 use super::world::{Flow, Key, World};
 use crate::canvas::Rect;
 use crate::display::format_memory;
 use crate::ui::*;
+use crate::watch::events::signal_name;
 
 const CPU_DOT: &str = "38;5;217";
 const TALK: &str = "38;5;110";
@@ -732,7 +732,7 @@ pub fn map_place(map: Rect, column: usize, row: usize) -> (f64, f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::live::web::events::{Census, Event, Member, Who};
+    use crate::watch::events::{Census, Event, Member, Who};
 
     #[test]
     fn draws_every_kind_of_node_inside_the_picture() {

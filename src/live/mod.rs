@@ -10,7 +10,7 @@ mod input;
 mod nav;
 mod performance;
 mod sampler;
-mod terminal;
+pub mod terminal;
 mod treemap;
 mod web;
 
@@ -1442,6 +1442,8 @@ mod tests {
             help: false,
             web: false,
             web_check: false,
+            serve: false,
+            port: 0,
         };
         let mut app = App::new(options, Sampler::new().unwrap());
         app.draw(120, 36);

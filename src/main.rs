@@ -9,11 +9,13 @@ mod files;
 mod live;
 mod memory;
 mod process;
+mod serve;
 mod services;
 mod sockets;
 mod system;
 mod tree;
 mod ui;
+mod watch;
 
 use std::env;
 use std::io::{self, IsTerminal, Write};
@@ -37,6 +39,8 @@ Options:
                        press ? for its keys and q to quit
       --web            like --live, starting in the live web (sudo shows more)
       --web-check      try what the live web can watch and print the result
+      --serve          show the machine as a 3D city in a web browser
+      --port <PORT>    port for --serve (default 7420)
       --no-mouse       leave the mouse to the terminal in --live
       --compact        leave out the dashboard with the diagrams
       --no-color       disable colors
@@ -58,6 +62,9 @@ struct Options {
     /// Start the task manager in the live web.
     web: bool,
     web_check: bool,
+    /// Serve the city to a browser.
+    serve: bool,
+    port: u16,
     no_mouse: bool,
     compact: bool,
     color: bool,
@@ -84,6 +91,8 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Options, String>
         live: false,
         web: false,
         web_check: false,
+        serve: false,
+        port: serve::DEFAULT_PORT,
         no_mouse: false,
         compact: false,
         color: true,
@@ -104,6 +113,11 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Options, String>
             "--live" => options.live = true,
             "--web" => (options.live, options.web) = (true, true),
             "--web-check" => options.web_check = true,
+            "--serve" => options.serve = true,
+            "--port" => {
+                let port = args.next().and_then(|p| p.parse().ok()).filter(|&p| p > 0);
+                options.port = port.ok_or("--port needs a number from 1 to 65535")?;
+            }
             "--no-mouse" => options.no_mouse = true,
             "--compact" => options.compact = true,
             "--no-color" => options.color = false,
@@ -217,7 +231,9 @@ fn main() -> ExitCode {
         live::check_web();
         return ExitCode::SUCCESS;
     }
-    let result = if options.live {
+    let result = if options.serve {
+        serve::run(options.port)
+    } else if options.live {
         live::run(options)
     } else {
         let mut out = io::BufWriter::new(io::stdout().lock());

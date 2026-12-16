@@ -69,6 +69,7 @@ pub fn catch_quit_signals() {
     // SAFETY: the handler only stores to an atomic.
     unsafe {
         signal(1, quit);
+        signal(2, quit);
         signal(15, quit);
     }
 }

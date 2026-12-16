@@ -20,6 +20,8 @@ A small prototype of a modern `ps`, written in Rust. Linux only, no external cra
 | `-s`, `--sort KEY`  | sort by `pid` (default), `cpu` or `mem`  |
 | `--tree`, `--forest`| show the process tree                    |
 | `--live`            | full-screen view, refreshes every second |
+| `--serve`           | the machine as a 3D city in a browser    |
+| `--port PORT`       | port for `--serve` (default 7420)        |
 | `--compact`         | leave out the dashboard                  |
 | `--no-color`        | disable colors (`NO_COLOR` works too)    |
 | `-h`, `--help`      | show help                                |
@@ -160,6 +162,55 @@ traffic and Unix sockets are not counted. Libraries and `/proc`, `/sys` and
 `/dev` are left out of the files. The web uses noticeably more CPU than the
 other views, about a seventh of one core on a desktop with 480 processes.
 
+## City in the browser
+
+```bash
+neops --serve
+```
+
+prints an address such as `http://127.0.0.1:7420/#…`; open it in a browser to
+see the machine as a 3D city that moves with it:
+
+| What you see                   | What it stands for                          |
+|--------------------------------|---------------------------------------------|
+| buildings, in four districts   | programs: system services, kernel, applications, desktop session |
+| height of a building           | its memory                                  |
+| glow, towards orange           | its CPU use                                 |
+| towers in the middle           | the CPU cores                               |
+| ring around them               | memory in use and cache; outer ring: swap   |
+| tanks in the west              | disks, filled as far as they are used       |
+| flat tiles in the west         | files being read or written                 |
+| gems in the east               | other computers                             |
+| moving dots                    | reads, writes, network traffic, CPU work, signals |
+
+Drag to turn, drag with the right button to move, use the wheel to zoom. Click a
+building for its processes, open files and connections; double-click to fly
+there. `0` shows the whole city, `T` looks from above and space freezes it.
+
+What is visible depends on who runs neops, as for the [live web](#live-web).
+With `sudo`, every file access, signal and short-lived program is shown:
+
+```bash
+cargo build --release
+sudo ./target/release/neops --serve
+```
+
+Open the printed address in your normal browser, not one run as root.
+
+The page shows command lines, file names and connections, so:
+
+- the server listens on `127.0.0.1` only; from another device, use
+  `ssh -L 7420:127.0.0.1:7420 user@machine`;
+- the readings need the key that is part of the printed address and changes at
+  every start;
+- requests for another host name or from another web page are refused;
+- it only reads: nothing can be ended or changed from the browser.
+
+The sources keep running while the server does, even with no browser open. The
+browser that shows the city appears in it too. The page is drawn with
+[three.js](https://threejs.org) (MIT), a copy of which is built into neops, so
+nothing is loaded from the internet.
+
 ## Dashboard
 
 In a terminal at least 72 columns wide, panels above the list show CPU usage
@@ -200,7 +251,9 @@ frame or totals.
 - `src/actions.rs`: signals and priorities
 - `src/live/explore/`: the levels of the system map
 - `src/live/nav.rs`: the paths through the tabs
-- `src/live/web/`: the live web and what it watches
+- `src/live/web/`: the live web
+- `src/watch/`: what the live web and the city watch
+- `src/serve/`: the web server, with the page in `assets/`
 - `src/memory.rs`: physical memory and address spaces
 - `src/sockets.rs`, `src/files.rs`, `src/services.rs`: network sockets, open
   files and control groups
