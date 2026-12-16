@@ -587,6 +587,8 @@ mod tests {
             cpu_percent: cpu,
             core: 1,
             rss_kib: 100,
+            threads: 1,
+            state: 'S',
         }
     }
 
@@ -597,6 +599,7 @@ mod tests {
             cores: vec![0.0, 50.0],
             links: vec![(1, 5)],
             peers: vec![(5, "1.2.3.4".parse().unwrap(), 443)],
+            ..Census::default()
         });
         world
     }

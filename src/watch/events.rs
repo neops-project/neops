@@ -75,6 +75,9 @@ pub struct Member {
     pub cpu_percent: f64,
     pub core: usize,
     pub rss_kib: u64,
+    pub threads: u32,
+    /// The letter of the state, as in `ps`.
+    pub state: char,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -85,6 +88,10 @@ pub struct Census {
     pub links: Vec<(u32, u32)>,
     /// Open connections to other computers.
     pub peers: Vec<(u32, IpAddr, u16)>,
+    /// TCP ports on which a process waits for connections.
+    pub listeners: Vec<(u32, u16)>,
+    /// The share of the graphics processor that a process used, in percent.
+    pub gpu: Vec<(u32, f64)>,
 }
 
 pub enum Message {

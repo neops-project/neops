@@ -4,6 +4,8 @@
 
 mod detail;
 mod feed;
+mod hardware;
+mod history;
 mod http;
 mod json;
 
@@ -20,6 +22,7 @@ use crate::live::terminal;
 use crate::watch::events::Message;
 use crate::watch::{collect, kernel};
 use feed::Feed;
+use history::{History, Kind};
 
 pub const DEFAULT_PORT: u16 = 7420;
 /// Connections served at the same time.
@@ -32,6 +35,8 @@ pub struct Shared {
     port: u16,
     token: String,
     feed: Mutex<Feed>,
+    history: Mutex<History>,
+    started: Instant,
     /// Which sources work, and the latest state of the machine.
     latest: Mutex<(Arc<str>, Option<Arc<str>>)>,
     viewers: Mutex<Vec<SyncSender<Arc<str>>>>,
@@ -62,6 +67,19 @@ impl Shared {
         lock(&self.feed).members(program)
     }
 
+    /// Milliseconds since the server started.
+    fn now(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+
+    fn timeline(&self, after: u64) -> String {
+        lock(&self.history).timeline(self.now(), after)
+    }
+
+    fn replay(&self, from: u64, to: u64) -> String {
+        lock(&self.history).replay(from, to)
+    }
+
     fn broadcast(&self, message: &Arc<str>) {
         lock(&self.viewers).retain(|viewer| {
             // A slow viewer misses a message instead of holding up the rest.
@@ -76,11 +94,20 @@ impl Shared {
 /// Passes on what the sources report.
 fn distribute(shared: &Shared, receiver: Receiver<Message>, stop: &AtomicBool) {
     let mut sent = Instant::now();
+    // The history keeps one state a second.
+    let mut kept = None;
     while !stop.load(Ordering::Relaxed) {
         match receiver.recv_timeout(PULSE) {
             Ok(Message::Census(census)) => {
-                let state = lock(&shared.feed).census(census);
+                let at = shared.now();
+                let (state, point) = lock(&shared.feed).census(census, at);
                 let message = framed("state", &state);
+                if kept.is_none_or(|k| at >= k + 900) {
+                    kept = Some(at);
+                    let mut history = lock(&shared.history);
+                    history.add(at, Kind::State, state.into());
+                    history.point(point);
+                }
                 lock(&shared.latest).1 = Some(message.clone());
                 shared.broadcast(&message);
             }
@@ -90,9 +117,11 @@ fn distribute(shared: &Shared, receiver: Receiver<Message>, stop: &AtomicBool) {
         }
         if sent.elapsed() >= PULSE {
             sent = Instant::now();
-            let events = lock(&shared.feed).events();
+            let at = shared.now();
+            let events = lock(&shared.feed).events(at);
             if let Some(events) = events {
                 shared.broadcast(&framed("events", &events));
+                lock(&shared.history).add(at, Kind::Events, events.into());
             }
         }
     }
@@ -131,6 +160,8 @@ pub fn run(port: u16) -> io::Result<()> {
         port,
         token: token()?,
         feed: Mutex::new(Feed::new()),
+        history: Mutex::default(),
+        started: Instant::now(),
         latest: Mutex::new((framed("hello", &hello), None)),
         viewers: Mutex::default(),
     });

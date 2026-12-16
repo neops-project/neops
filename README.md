@@ -171,21 +171,44 @@ neops --serve
 prints an address such as `http://127.0.0.1:7420/#…`; open it in a browser to
 see the machine as a 3D city that moves with it:
 
-| What you see                   | What it stands for                          |
-|--------------------------------|---------------------------------------------|
-| buildings, in four districts   | programs: system services, kernel, applications, desktop session |
-| height of a building           | its memory                                  |
-| glow, towards orange           | its CPU use                                 |
-| towers in the middle           | the CPU cores                               |
-| ring around them               | memory in use and cache; outer ring: swap   |
-| tanks in the west              | disks, filled as far as they are used       |
-| flat tiles in the west         | files being read or written                 |
-| gems in the east               | other computers                             |
-| moving dots                    | reads, writes, network traffic, CPU work, signals |
+| What you see                        | What it stands for                            |
+|-------------------------------------|-----------------------------------------------|
+| lots in four districts              | programs: system services, kernel threads, applications, desktop session |
+| strips in the applications district | programs started by the same service          |
+| a tower on a lot                    | one process; height is its memory             |
+| lit windows, colour towards orange  | its CPU use and threads                       |
+| red, grey or amber tower            | a zombie, stopped or disk-waiting process     |
+| violet ring over a lot              | the program uses the graphics processor       |
+| yellow mast with `:port`            | the program waits for network connections     |
+| lines through the streets           | pipes and sockets between programs            |
+| towers in the middle                | CPU cores: load, temperature (cap), clock (thin bar) |
+| rings around them                   | what memory is used for; outer ring: swap     |
+| short cylinders and hoops beside    | drives and network cards                      |
+| masts, violet block, green cylinder | temperatures, graphics processor, battery     |
+| large tanks in the west             | file systems, filled as far as they are used  |
+| flat tiles in the west              | files in use                                  |
+| gems in the east                    | other computers                               |
+| moving dots                         | reads, writes, network and drive traffic, CPU and graphics work, signals |
 
-Drag to turn, drag with the right button to move, use the wheel to zoom. Click a
-building for its processes, open files and connections; double-click to fly
-there. `0` shows the whole city, `T` looks from above and space freezes it.
+The panels show the busiest programs, the course of the last minutes, the load
+of each processor, readings of the machine and a list of events.
+
+| Action                          | How                                         |
+|---------------------------------|---------------------------------------------|
+| turn, move, zoom                | drag, drag with the right button, wheel     |
+| details of a program            | click: processes, threads, files, sockets   |
+| fly to something                | double-click                                |
+| search                          | `/`, then a name, PID, file, address or `:port` |
+| follow one program              | `F`: the camera stays on it, the rest dims  |
+| look back in time               | click or drag in the timeline at the bottom |
+| pause, and back to the present  | space, `live` button                        |
+| hide kinds of things            | the buttons in the top bar                  |
+| change the look                 | `V`: normal, thermal, night vision, old screen |
+| whole city, from above, panels  | `0`, `T`, `P`                               |
+
+The server keeps the last 15 minutes (at most 96 MB) in memory, and nothing on
+disk. Files, threads and command lines of processes can only be read for the
+present, not for the past.
 
 What is visible depends on who runs neops, as for the [live web](#live-web).
 With `sudo`, every file access, signal and short-lived program is shown:

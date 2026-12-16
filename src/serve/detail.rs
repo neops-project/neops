@@ -1,12 +1,40 @@
 //! Everything about one program, read when it is looked at.
 
+use std::fs;
+
 use super::json;
-use crate::process::{self, Process};
+use crate::process::{self, read_lossy, sanitize, Process, TICKS_PER_SECOND};
 use crate::{files, sockets};
 
 const PROCESSES: usize = 40;
 const FILES: usize = 60;
 const CONNECTIONS: usize = 60;
+const THREADS: usize = 24;
+
+/// Where a link such as `/proc/<pid>/cwd` leads; empty if we may not look.
+fn link(pid: u32, name: &str) -> String {
+    fs::read_link(format!("/proc/{pid}/{name}"))
+        .map_or_else(|_| String::new(), |path| sanitize(&path.to_string_lossy()))
+}
+
+/// The name and CPU time in ticks of each thread of a process.
+fn threads(pid: u32) -> Vec<(u32, String, u64)> {
+    let Ok(entries) = fs::read_dir(format!("/proc/{pid}/task")) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let id = entry.file_name().to_str()?.parse().ok()?;
+            let stat = read_lossy(&format!("/proc/{pid}/task/{id}/stat"))?;
+            let (open, close) = (stat.find('(')?, stat.rfind(')')?);
+            let fields: Vec<&str> = stat.get(close + 1..)?.split_whitespace().collect();
+            let ticks = |i: usize| fields.get(i)?.parse::<u64>().ok();
+            let name = sanitize(stat.get(open + 1..close)?);
+            Some((id, name, ticks(11)? + ticks(12)?))
+        })
+        .collect()
+}
 
 pub fn read(name: &str, pids: &[u32]) -> String {
     let uptime = process::uptime_seconds();
@@ -45,7 +73,26 @@ pub fn read(name: &str, pids: &[u32]) -> String {
             ])
         });
 
+    let mut busy: Vec<(u32, String, u64)> = processes
+        .iter()
+        .take(PROCESSES)
+        .flat_map(|p| threads(p.pid))
+        .collect();
+    let thread_count = busy.len();
+    busy.sort_by_key(|t| std::cmp::Reverse(t.2));
+    let busy = busy.into_iter().take(THREADS).map(|(id, name, ticks)| {
+        json::object(&[
+            ("id", id.to_string()),
+            ("name", json::string(&name)),
+            (
+                "seconds",
+                json::number(ticks as f64 / TICKS_PER_SECOND as f64),
+            ),
+        ])
+    });
+
     let processes = processes.iter().take(PROCESSES).map(|p| {
+        let age = uptime - p.start_time as f64 / TICKS_PER_SECOND as f64;
         let user = users.get(&p.uid).cloned().unwrap_or(p.uid.to_string());
         json::object(&[
             ("pid", p.pid.to_string()),
@@ -54,6 +101,9 @@ pub fn read(name: &str, pids: &[u32]) -> String {
             ("memory", p.rss_kib.to_string()),
             ("seconds", p.cpu_seconds.to_string()),
             ("command", json::string(&p.command)),
+            ("age", json::number(age.max(0.0))),
+            ("program", json::string(&link(p.pid, "exe"))),
+            ("folder", json::string(&link(p.pid, "cwd"))),
         ])
     });
     let files = open.iter().take(FILES).map(|(pid, f)| {
@@ -68,6 +118,8 @@ pub fn read(name: &str, pids: &[u32]) -> String {
         ("name", json::string(name)),
         ("processes", json::list(processes)),
         ("more", more.to_string()),
+        ("threads", json::list(busy)),
+        ("threadCount", thread_count.to_string()),
         ("files", json::list(files)),
         ("connections", json::list(connections)),
         ("hidden", hidden.to_string()),

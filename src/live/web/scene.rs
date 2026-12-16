@@ -745,6 +745,8 @@ mod tests {
                 cpu_percent: (pid % 7) as f64,
                 core: 0,
                 rss_kib: 1000 * pid as u64,
+                threads: 1,
+                state: 'S',
             })
             .collect();
         world.census(Census {

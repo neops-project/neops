@@ -5,31 +5,66 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>neops city</title>
 <link rel="stylesheet" href="/style.css">
-<script type="module" src="/app.js"></script>
+<script type="module" src="/main.js"></script>
 </head>
 <body>
 <canvas id="scene"></canvas>
 <div id="labels"></div>
 
 <header>
-  <span class="brand">◆ neops city</span>
-  <span id="host"></span>
-  <span class="stat">CPU <b id="cpu">–</b></span>
-  <span class="stat">memory <b id="memory">–</b></span>
-  <span class="stat">network <b id="network">–</b></span>
-  <span class="stat">disk <b id="disk">–</b></span>
-  <span class="space"></span>
-  <span id="files-status" class="chip"></span>
-  <span id="signals-status" class="chip"></span>
-  <span id="link" class="chip warn">connecting</span>
-  <button id="reset" title="key 0">reset</button>
-  <button id="top" title="key T">above</button>
-  <button id="freeze" title="space">freeze</button>
+  <div class="row">
+    <span class="brand">◆ neops city</span>
+    <span id="host"></span>
+    <span class="stat">CPU <b id="cpu">–</b></span>
+    <span class="stat">memory <b id="memory">–</b></span>
+    <span class="stat">network <b id="network">–</b></span>
+    <span class="stat">disk <b id="disk">–</b></span>
+    <span class="stat">processes <b id="count">–</b></span>
+    <span class="space"></span>
+    <span id="files-status" class="chip"></span>
+    <span id="signals-status" class="chip"></span>
+    <span id="link" class="chip warn">connecting</span>
+  </div>
+  <div class="row">
+    <span class="group" id="layers"></span>
+    <span class="group" id="looks"></span>
+    <span class="group">
+      <button id="reset" title="key 0">whole city</button>
+      <button id="top" title="key T">from above</button>
+      <button id="panel" title="key P">panels</button>
+    </span>
+    <span class="space"></span>
+    <span class="search">
+      <input id="search" type="text" autocomplete="off" spellcheck="false" placeholder="search  ( / )  name, PID, file, address, :port">
+      <ul id="results" hidden></ul>
+    </span>
+  </div>
 </header>
 
+<aside id="left">
+  <section>
+    <h2>busiest <span class="tabs"><button id="by-cpu" class="on">CPU</button><button id="by-memory">memory</button></span></h2>
+    <div id="ranking"></div>
+  </section>
+  <section><h2>last minutes</h2><div id="sparks"></div></section>
+  <section><h2>processors</h2><canvas id="cores" width="250" height="48"></canvas></section>
+  <section><h2>machine</h2><div id="hardware"></div></section>
+  <section class="grow"><h2 id="log-title">events</h2><ul id="log"></ul></section>
+</aside>
+
 <aside id="card" hidden></aside>
+<div id="tip" hidden></div>
 <div id="notice" hidden></div>
-<ul id="log"></ul>
+
+<div id="timeline">
+  <div class="controls">
+    <button id="play" title="space">⏸</button>
+    <button id="speed" title="replay speed">1×</button>
+    <button id="now" class="on">live</button>
+    <span id="clock"></span>
+  </div>
+  <canvas id="history"></canvas>
+</div>
 
 <footer>
   <span><i class="read"></i>read</span>
@@ -38,8 +73,10 @@
   <span><i class="out"></i>network out</span>
   <span><i class="talk"></i>between programs</span>
   <span><i class="cpu"></i>CPU work</span>
+  <span><i class="gpu"></i>graphics</span>
+  <span><i class="disk"></i>drive</span>
   <span><i class="signal"></i>signal</span>
-  <span class="help">drag: turn · right-drag: move · wheel: zoom · click: details · double-click: fly there</span>
+  <span class="help">drag: turn · right-drag: move · wheel: zoom · click: details · F: follow · double-click: fly there</span>
 </footer>
 </body>
 </html>

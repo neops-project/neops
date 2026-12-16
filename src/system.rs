@@ -92,7 +92,7 @@ fn parse_memory(meminfo: &str) -> Memory {
 }
 
 /// Reads `avg10` from the "some" line of a `/proc/pressure` file.
-fn parse_pressure(text: &str) -> Option<f64> {
+pub fn parse_pressure(text: &str) -> Option<f64> {
     let some = text.lines().find(|line| line.starts_with("some "))?;
     some.split_whitespace()
         .find_map(|part| part.strip_prefix("avg10="))?
@@ -160,6 +160,39 @@ pub fn io_counters() -> IoCounters {
         read: read_bytes,
         written,
     }
+}
+
+/// Every network interface but the loopback, with the bytes it has received
+/// and sent since boot.
+pub fn network_interfaces() -> Vec<(String, u64, u64)> {
+    let text = read("/proc/net/dev");
+    let names = text
+        .lines()
+        .filter_map(|line| Some(line.split_once(':')?.0.trim()))
+        .filter(|&name| name != "lo");
+    names
+        .map(|name| {
+            let (received, sent) = parse_network(&text, |other| other == name);
+            (name.to_string(), received, sent)
+        })
+        .collect()
+}
+
+/// Disks and the devices built on them, with the bytes read and written since
+/// boot. Loop and memory disks are left out.
+pub fn block_devices() -> Vec<(String, u64, u64)> {
+    let text = read("/proc/diskstats");
+    let names = text
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(2))
+        .filter(|name| !name.starts_with("loop") && !name.starts_with("ram"))
+        .filter(|name| std::path::Path::new(&format!("/sys/block/{name}")).exists());
+    names
+        .map(|name| {
+            let (read, written) = parse_disks(&text, |other| other == name);
+            (name.to_string(), read, written)
+        })
+        .collect()
 }
 
 /// A mounted filesystem on a disk.

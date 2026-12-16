@@ -3,6 +3,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
+use super::hardware::Hardware;
+use super::history::Point;
 use super::json;
 use crate::services;
 use crate::system::{self, IoCounters, Monitor};
@@ -47,6 +49,7 @@ pub struct Feed {
     dropped: u32,
     counters: (IoCounters, Instant),
     mounts: (String, Option<Instant>),
+    hardware: Hardware,
 }
 
 impl Feed {
@@ -59,6 +62,7 @@ impl Feed {
             dropped: 0,
             counters: (system::io_counters(), Instant::now()),
             mounts: (String::new(), None),
+            hardware: Hardware::new(),
         }
     }
 
@@ -201,7 +205,7 @@ impl Feed {
     }
 
     /// The events since the last call, the important ones first.
-    pub fn events(&mut self) -> Option<String> {
+    pub fn events(&mut self, at: u64) -> Option<String> {
         if self.pending.is_empty() {
             return None;
         }
@@ -233,6 +237,7 @@ impl Feed {
                 json::object(&fields)
             });
         Some(json::object(&[
+            ("t", at.to_string()),
             ("events", json::list(events)),
             ("dropped", dropped.to_string()),
         ]))
@@ -257,8 +262,9 @@ impl Feed {
         self.mounts.0.clone()
     }
 
-    /// The state of the whole machine.
-    pub fn census(&mut self, census: Census) -> String {
+    /// The state of the whole machine at the moment `at`, in milliseconds since
+    /// the start, and what the timeline keeps of it.
+    pub fn census(&mut self, census: Census, at: u64) -> (String, Point) {
         let now = Instant::now();
         struct Program {
             cpu: f64,
@@ -291,6 +297,29 @@ impl Feed {
             .retain(|_, (_, seen)| now.duration_since(*seen) < MEMORY);
         let alive = &self.programs;
         self.units.retain(|pid, _| alive.contains_key(pid));
+
+        let index: HashMap<&str, usize> = programs
+            .keys()
+            .enumerate()
+            .map(|(i, &name)| (name, i))
+            .collect();
+        let gpu: HashMap<u32, f64> = census.gpu.iter().copied().collect();
+        // Short, as there are hundreds of them twice a second.
+        let processes = json::list(census.processes.iter().map(|m| {
+            json::list([
+                m.pid.to_string(),
+                index[m.program.as_str()].to_string(),
+                json::number(m.cpu_percent),
+                m.rss_kib.to_string(),
+                m.threads.to_string(),
+                json::string(&m.state.to_string()),
+                json::number(*gpu.get(&m.pid).unwrap_or(&0.0)),
+            ])
+        }));
+        let busiest = programs
+            .iter()
+            .max_by(|a, b| a.1.cpu.total_cmp(&b.1.cpu))
+            .map_or_else(Default::default, |(name, p)| (name.to_string(), p.cpu));
 
         let list: Vec<String> = programs
             .iter()
@@ -369,7 +398,37 @@ impl Feed {
             ("swapUsed", snapshot.memory.swap_used_kib.to_string()),
         ]);
         let mounts = self.mounts();
-        json::object(&[
+        let mut listeners: Vec<(&str, u16)> = census
+            .listeners
+            .iter()
+            .filter_map(|(pid, port)| Some((self.programs.get(pid)?.0.as_str(), *port)))
+            .collect();
+        listeners.sort_unstable();
+        listeners.dedup();
+        let listeners = json::list(
+            listeners
+                .iter()
+                .map(|(program, port)| json::list([json::string(program), port.to_string()])),
+        );
+        let point = Point {
+            at,
+            cpu: snapshot.cpu_total,
+            memory: snapshot.memory.used_kib as f64 / snapshot.memory.total_kib.max(1) as f64
+                * 100.0,
+            network: (counters.received + counters.sent)
+                .saturating_sub(before.received + before.sent) as f64
+                / seconds,
+            disk: (counters.read + counters.written).saturating_sub(before.read + before.written)
+                as f64
+                / seconds,
+            busiest,
+        };
+        let hardware = self.hardware.read();
+        let state = json::object(&[
+            ("t", at.to_string()),
+            ("processes", processes),
+            ("listeners", listeners),
+            ("hw", hardware),
             ("host", json::string(&snapshot.hostname)),
             ("uptime", snapshot.uptime_seconds.to_string()),
             ("load", json::string(&snapshot.load)),
@@ -384,7 +443,8 @@ impl Feed {
             ("programs", json::list(list)),
             ("peers", peers),
             ("links", links),
-        ])
+        ]);
+        (state, point)
     }
 }
 
@@ -401,17 +461,25 @@ mod tests {
             cpu_percent: 5.0,
             core: 1,
             rss_kib: 100,
+            threads: 1,
+            state: 'S',
         }
     }
 
     #[test]
     fn adds_up_processes_and_events() {
         let mut feed = Feed::new();
-        let state = feed.census(Census {
+        let census = Census {
             processes: vec![member(900_001, "demo"), member(900_002, "demo")],
             cores: vec![1.0, 2.0],
+            listeners: vec![(900_002, 80)],
+            gpu: vec![(900_001, 7.0)],
             ..Census::default()
-        });
+        };
+        let (state, point) = feed.census(census, 1234);
+        assert_eq!(point.busiest, ("demo".to_string(), 10.0));
+        assert!(state.contains(r#"[900001,0,5.0,100,1,"S",7.0]"#), "{state}");
+        assert!(state.contains(r#""listeners":[["demo",80]]"#), "{state}");
         assert!(
             state.contains(r#""name":"demo","district":"system""#),
             "{state}"
@@ -422,7 +490,7 @@ mod tests {
         );
         assert_eq!(feed.members("demo"), [900_001, 900_002]);
 
-        assert_eq!(feed.events(), None);
+        assert_eq!(feed.events(1), None);
         for pid in [900_001, 900_002] {
             feed.event(Event::File {
                 who: Who::pid(pid),
@@ -440,10 +508,10 @@ mod tests {
         feed.event(Event::Exit {
             who: Who::pid(900_009),
         });
-        let events = feed.events().unwrap();
+        let events = feed.events(7).unwrap();
         // The signal comes first, and the two writes are one.
         let expected = concat!(
-            r#"{"events":[{"k":"signal","p":"kernel threads","b":0,"n":1,"q":"demo","s":"SIGTERM"},"#,
+            r#"{"t":7,"events":[{"k":"signal","p":"kernel threads","b":0,"n":1,"q":"demo","s":"SIGTERM"},"#,
             r#"{"k":"write","p":"demo","b":20,"n":2,"t":"/a \"b\""}],"dropped":0}"#
         );
         assert_eq!(events, expected);

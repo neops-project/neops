@@ -12,6 +12,7 @@ use super::events::{Census, Event, Member, Message, Who};
 use super::netlink;
 use crate::display::program_name;
 use crate::process::{self, field, read_lossy, sanitize, TICKS_PER_SECOND};
+use crate::sockets;
 use crate::system::Monitor;
 
 /// How often processes are read, at most.
@@ -24,6 +25,8 @@ pub const KERNEL: &str = "kernel threads";
 /// What `/proc/<pid>/stat` says.
 struct Stat {
     name: String,
+    state: char,
+    threads: u32,
     ppid: u32,
     kernel_thread: bool,
     ticks: u64,
@@ -40,6 +43,8 @@ fn parse_stat(line: &str) -> Option<Stat> {
     let number = |i: usize| fields.get(i)?.parse::<u64>().ok();
     Some(Stat {
         name: sanitize(line.get(open + 1..close)?),
+        state: fields.first()?.chars().next()?,
+        threads: number(17)? as u32,
         ppid: number(1)? as u32,
         // PF_KTHREAD among the flags.
         kernel_thread: number(6)? & 0x0020_0000 != 0,
@@ -84,6 +89,11 @@ pub struct Collector {
     traffic: HashMap<u64, (u64, u64)>,
     descriptors: Descriptors,
     unix: Vec<(u64, u64)>,
+    listeners: Vec<(u32, u16)>,
+    /// Time spent on the graphics processor, by process and its client there.
+    graphics: HashMap<(u32, u64), u64>,
+    graphics_taken: Instant,
+    graphics_used: Vec<(u32, f64)>,
     round: u64,
 }
 
@@ -98,6 +108,10 @@ impl Collector {
             traffic: HashMap::new(),
             descriptors: Descriptors::default(),
             unix: Vec::new(),
+            listeners: Vec::new(),
+            graphics: HashMap::new(),
+            graphics_taken: Instant::now(),
+            graphics_used: Vec::new(),
             round: 0,
         }
     }
@@ -139,6 +153,8 @@ impl Collector {
                 cpu_percent: used as f64 / TICKS_PER_SECOND as f64 / elapsed * 100.0,
                 core: stat.core,
                 rss_kib: stat.pages * page,
+                threads: stat.threads,
+                state: stat.state,
             });
             known.insert(
                 pid,
@@ -173,7 +189,14 @@ impl Collector {
         }
         if self.round.is_multiple_of(4) {
             self.unix = netlink::unix_pairs();
+            self.listeners = sockets::read()
+                .iter()
+                .filter(|s| s.state == sockets::State::Listening)
+                .filter_map(|s| Some((*self.descriptors.sockets.get(&s.inode)?, s.local.port())))
+                .collect();
         }
+        census.listeners = self.listeners.clone();
+        census.gpu = self.graphics_used.clone();
         self.scan_traffic(&mut census, &mut events);
         self.links(&mut census);
         self.round += 1;
@@ -183,6 +206,7 @@ impl Collector {
     fn scan_descriptors(&mut self, members: &[Member], events: &mut Vec<Event>) {
         let mut found = Descriptors::default();
         let mut positions = HashMap::new();
+        let mut graphics = HashMap::new();
         for member in members {
             let pid = member.pid;
             let Ok(entries) = fs::read_dir(format!("/proc/{pid}/fd")) else {
@@ -205,6 +229,12 @@ impl Collector {
                     *holder = pid.min(*holder);
                 } else if let Some(inode) = inode("pipe:[") {
                     found.pipes.entry(inode).or_default().push(pid);
+                } else if link.starts_with("/dev/dri/") {
+                    let info = read_lossy(&format!("/proc/{pid}/fdinfo/{fd}"));
+                    // Several descriptors may belong to one client.
+                    if let Some((client, busy)) = info.as_deref().and_then(parse_graphics) {
+                        graphics.insert((pid, client), busy);
+                    }
                 } else if is_interesting(&link) {
                     let info = read_lossy(&format!("/proc/{pid}/fdinfo/{fd}")).unwrap_or_default();
                     let number =
@@ -237,6 +267,21 @@ impl Collector {
         }
         self.positions = positions;
         self.descriptors = found;
+
+        let now = Instant::now();
+        let nanoseconds = now.duration_since(self.graphics_taken).as_nanos().max(1) as f64;
+        let mut used: HashMap<u32, u64> = HashMap::new();
+        for (key, busy) in &graphics {
+            if let Some(before) = self.graphics.get(key) {
+                *used.entry(key.0).or_default() += busy.saturating_sub(*before);
+            }
+        }
+        self.graphics_used = used
+            .into_iter()
+            .filter(|(_, busy)| *busy > 0)
+            .map(|(pid, busy)| (pid, busy as f64 / nanoseconds * 100.0))
+            .collect();
+        (self.graphics, self.graphics_taken) = (graphics, now);
     }
 
     fn scan_disk(&mut self, members: &[Member], events: &mut Vec<Event>) {
@@ -333,6 +378,18 @@ impl Collector {
     }
 }
 
+/// The client and the nanoseconds it kept any engine of the graphics processor
+/// busy, from the `fdinfo` of an open graphics device.
+fn parse_graphics(info: &str) -> Option<(u64, u64)> {
+    let client = field(info, "drm-client-id")?.parse().ok()?;
+    let busy = info
+        .lines()
+        .filter(|line| line.starts_with("drm-engine-") && line.ends_with(" ns"))
+        .filter_map(|line| line.split_whitespace().nth(1)?.parse::<u64>().ok())
+        .sum();
+    Some((client, busy))
+}
+
 /// Files that say something about what a program does. Libraries and the
 /// kernel's virtual files would drown them out.
 pub fn is_interesting(path: &str) -> bool {
@@ -404,6 +461,8 @@ mod tests {
             cpu_percent: 0.0,
             core: 0,
             rss_kib: 0,
+            threads: 1,
+            state: 'S',
         };
         let mut collector = Collector::new();
         let mut file = fs::File::open(&path).unwrap();

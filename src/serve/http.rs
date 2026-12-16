@@ -8,9 +8,19 @@ use std::time::Duration;
 
 use super::{detail, Shared};
 
-const PAGE: &str = include_str!("assets/index.html");
-const STYLE: &str = include_str!("assets/style.css");
-const APP: &str = include_str!("assets/app.js");
+/// The page and its parts, which are built into neops.
+const FILES: [(&str, &str, &str); 9] = [
+    ("/", "text/html", include_str!("assets/index.html")),
+    ("/style.css", "text/css", include_str!("assets/style.css")),
+    ("/main.js", SCRIPT, include_str!("assets/main.js")),
+    ("/stage.js", SCRIPT, include_str!("assets/stage.js")),
+    ("/city.js", SCRIPT, include_str!("assets/city.js")),
+    ("/machine.js", SCRIPT, include_str!("assets/machine.js")),
+    ("/traffic.js", SCRIPT, include_str!("assets/traffic.js")),
+    ("/hud.js", SCRIPT, include_str!("assets/hud.js")),
+    ("/timeline.js", SCRIPT, include_str!("assets/timeline.js")),
+];
+const SCRIPT: &str = "text/javascript";
 const THREE: &str = include_str!("assets/vendor/three.module.min.js");
 const CONTROLS: &str = include_str!("assets/vendor/OrbitControls.js");
 
@@ -149,19 +159,21 @@ pub fn handle(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
     if !is_local(&request, shared.port) {
         return respond(&mut stream, "403 Forbidden", "text/plain", "");
     }
-    let script = "text/javascript";
     // The page and its parts say nothing about the machine; its readings do.
     let allowed = || value(&request.query, "k").is_some_and(|k| same(&k, &shared.token));
-    match request.path.as_str() {
-        "/" => respond(&mut stream, "200 OK", "text/html", PAGE),
-        "/style.css" => respond(&mut stream, "200 OK", "text/css", STYLE),
-        "/app.js" => respond(&mut stream, "200 OK", script, APP),
-        "/three.module.min.js" => respond(&mut stream, "200 OK", script, THREE),
+    let number = |name| value(&request.query, name).and_then(|v| v.parse::<u64>().ok());
+    let path = request.path.as_str();
+    if let Some((_, kind, body)) = FILES.iter().find(|file| file.0 == path) {
+        return respond(&mut stream, "200 OK", kind, body);
+    }
+    let json = "application/json";
+    match path {
+        "/three.module.min.js" => respond(&mut stream, "200 OK", SCRIPT, THREE),
         "/OrbitControls.js" => {
             let controls = CONTROLS.replace("from 'three'", "from './three.module.min.js'");
-            respond(&mut stream, "200 OK", script, &controls)
+            respond(&mut stream, "200 OK", SCRIPT, &controls)
         }
-        "/events" | "/program" if !allowed() => {
+        "/events" | "/program" | "/timeline" | "/replay" if !allowed() => {
             respond(&mut stream, "401 Unauthorized", "text/plain", "")
         }
         "/events" => stream_events(&mut stream, shared),
@@ -169,7 +181,16 @@ pub fn handle(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
             let name = value(&request.query, "name").unwrap_or_default();
             let pids = shared.members(&name);
             let body = detail::read(&name, &pids);
-            respond(&mut stream, "200 OK", "application/json", &body)
+            respond(&mut stream, "200 OK", json, &body)
+        }
+        "/timeline" => {
+            let body = shared.timeline(number("after").unwrap_or(0));
+            respond(&mut stream, "200 OK", json, &body)
+        }
+        "/replay" => {
+            let from = number("from").unwrap_or(0);
+            let body = shared.replay(from, number("to").unwrap_or(from));
+            respond(&mut stream, "200 OK", json, &body)
         }
         _ => respond(&mut stream, "404 Not Found", "text/plain", ""),
     }

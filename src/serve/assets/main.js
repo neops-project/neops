@@ -1,0 +1,169 @@
+// The machine as a city. This connects the readings to what is drawn and runs
+// the clock of the picture.
+
+import * as THREE from './three.module.min.js';
+import { app, key, $, renderer, camera, steer, keepOn, view, visit, render, placeLabels, HOME } from './stage.js';
+import { programs, towers, setCity, animateCity, top, drawRoads } from './city.js';
+import { pickables as machine, setMachine, animateMachine } from './machine.js';
+import { files, hosts, happen, work, send, setPeers, drawConnections, drawLog, animateTraffic, clearThings } from './traffic.js';
+import { connectTimeline, tell, playOn, draw as drawTimeline } from './timeline.js';
+import { select, updatePanels, remember, forget, tip, showCard, positionOf, allCorners } from './hud.js';
+
+// ------------------------------------------------------------------- readings
+
+let framed = false;
+
+// `jump` is set for a reading that does not follow on the one shown before.
+function setState(state, jump = false) {
+  setCity(state, jump);
+  setMachine(state, jump ? null : send);
+  setPeers(state.peers);
+  remember(state);
+  updatePanels(state);
+  if (!jump) work();
+  drawConnections();
+  drawLog();
+  // Once the city is built, stand where all of it can be seen.
+  if (!framed) {
+    framed = true;
+    view(HOME, allCorners());
+  }
+}
+
+const events = batch => {
+  batch.events.forEach(happen);
+};
+
+// Coming from another time: nothing of what moves is kept.
+function restart() {
+  clearThings();
+  forget();
+}
+
+function status(id, name, problem) {
+  const chip = $(id);
+  chip.textContent = problem ? `${name}: ${problem === 'needs sudo' ? 'needs sudo' : 'off'}` : `${name}: all`;
+  chip.title = problem ?? '';
+  chip.className = `chip ${problem ? 'warn' : 'good'}`;
+}
+
+function notice(text) {
+  $('notice').textContent = text;
+  $('notice').hidden = !text;
+}
+
+function connect() {
+  if (!key) {
+    notice('The key is missing. Open the address that neops printed in the terminal.');
+    return;
+  }
+  const source = new EventSource(`/events?k=${encodeURIComponent(key)}`);
+  const linked = (text, good) => {
+    $('link').textContent = text;
+    $('link').className = `chip ${good ? 'good' : 'warn'}`;
+  };
+  source.onopen = () => { linked('live', true); notice(''); };
+  source.onerror = () => {
+    linked('disconnected', false);
+    if (source.readyState === EventSource.CLOSED) {
+      notice('neops refused this key. Open the address it printed when it last started.');
+    }
+  };
+  source.addEventListener('hello', message => {
+    const hello = JSON.parse(message.data);
+    status('files-status', 'file access', hello.files);
+    status('signals-status', 'signals', hello.signals);
+  });
+  source.addEventListener('state', message => {
+    const state = JSON.parse(message.data);
+    tell(state.t);
+    if (!app.replaying) setState(state);
+  });
+  source.addEventListener('events', message => {
+    // A hidden page does not draw, so nothing may pile up.
+    if (!app.replaying && !document.hidden) events(JSON.parse(message.data));
+  });
+  connectTimeline({ apply: { state: setState, events }, restart });
+}
+
+// ------------------------------------------------------------------ pointing
+
+const ray = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+let pressed = null;
+
+function under(event) {
+  pointer.set(event.clientX / innerWidth * 2 - 1, -(event.clientY / innerHeight) * 2 + 1);
+  ray.setFromCamera(pointer, camera);
+  const meshes = [towers, ...[...programs.values()].map(p => p.plate), ...[...files.values()].map(f => f.mesh),
+    ...[...hosts.values()].map(h => h.mesh), ...(app.layers.hardware ? machine : [])].filter(m => m.visible);
+  const hit = ray.intersectObjects(meshes, false)[0];
+  if (!hit) return null;
+  return hit.object.userData.pick ? hit.object.userData.pick(hit.instanceId) ?? null : hit.object.userData.thing;
+}
+
+renderer.domElement.addEventListener('pointerdown', event => {
+  pressed = [event.clientX, event.clientY];
+  tip(null);
+});
+renderer.domElement.addEventListener('pointerup', event => {
+  if (event.button === 0 && pressed && Math.hypot(event.clientX - pressed[0], event.clientY - pressed[1]) < 5) {
+    select(under(event));
+  }
+  pressed = null;
+});
+let moved = null;
+renderer.domElement.addEventListener('pointermove', event => { moved = event; });
+renderer.domElement.addEventListener('pointerleave', () => {
+  moved = null;
+  app.hovered = null;
+  tip(null);
+});
+renderer.domElement.addEventListener('dblclick', event => {
+  const thing = under(event);
+  if (thing) visit(positionOf(thing));
+});
+
+// ----------------------------------------------------------------- pictures
+
+let before = performance.now();
+let decluttered = 0;
+let pointed = 0;
+let slow = 0;
+
+function animate(now) {
+  // Motion is slowed down when frames are slow, but the past is replayed by
+  // the clock.
+  const elapsed = Math.max(now - before, 0) / 1000;
+  const seconds = Math.min(elapsed, 0.1);
+  before = now;
+  steer(seconds);
+  playOn(Math.min(elapsed, 1));
+  if (app.followed) keepOn(top(app.followed), seconds);
+  animateCity(now, seconds, camera);
+  animateMachine(now, seconds, camera);
+  animateTraffic(now, seconds, camera);
+  // What is under the pointer changes while the city moves.
+  if (moved && !pressed && now - pointed > 80) {
+    pointed = now;
+    app.hovered = under(moved);
+    renderer.domElement.style.cursor = app.hovered ? 'pointer' : 'default';
+    tip(app.hovered, moved.clientX, moved.clientY);
+  }
+  render(now / 1000);
+  if (now - decluttered > 60) {
+    decluttered = now;
+    placeLabels();
+  }
+  if (now - slow > 1000) {
+    slow = now;
+    drawTimeline();
+    drawRoads();
+    if (app.replaying) showCard();
+  }
+  requestAnimationFrame(animate);
+}
+
+addEventListener('resize', drawTimeline);
+connect();
+requestAnimationFrame(animate);
