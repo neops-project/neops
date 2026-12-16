@@ -106,6 +106,7 @@ function forget() {
 function show(next) {
   tab = next;
   app.page = next;
+  $('inspector').dispatchEvent(new Event('page'));
   if (tab === 'flame') sampling = true;
   drawn = {};
   for (const [id] of PAGES) {
@@ -158,7 +159,12 @@ function back() {
 }
 
 export function inspectorKey(event) {
-  if (event.key === 'Escape') closeInspector();
+  // First out of an enlarged panel, then out of the inspector.
+  const big = $('inspector').querySelector('.panel.big');
+  if (event.key === 'Escape') {
+    if (big) big.classList.remove('big');
+    else closeInspector();
+  }
   else if (PAGES[event.key - 1]) show(PAGES[event.key - 1][0]);
   else if (event.key === 'Backspace') back();
   else if (event.key === ' ') {

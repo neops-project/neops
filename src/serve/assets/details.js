@@ -70,6 +70,11 @@ export function setMode(mode) {
 
 let changed = () => {};
 
+export function setShown(id, on) {
+  app.show[id] = on;
+  apply(false);
+}
+
 // The panels around the picture.
 function panels() {
   for (const [id, box] of [['ranking', 'ranking-box'], ['sparks', 'sparks-box'], ['coreload', 'cores-box'],
@@ -108,6 +113,8 @@ export function setUpDetails(onChange) {
     $('levels').append(button);
   });
   for (const [title, items] of GROUPS) {
+    // Those have a menu of their own.
+    if (title === 'panels') continue;
     const column = element('div');
     column.append(element('h2', title));
     for (const [id, text, from] of items) {

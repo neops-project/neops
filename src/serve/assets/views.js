@@ -30,8 +30,8 @@ function panels(box, list) {
     return;
   }
   list.forEach(([title, ...children], n) => {
-    old[n].firstChild.textContent = title;
-    old[n].lastChild.replaceChildren(...children);
+    old[n].querySelector(':scope > h2').textContent = title;
+    old[n].querySelector(':scope > .body').replaceChildren(...children);
   });
 }
 
@@ -205,7 +205,7 @@ export function drawRelations(box, relations, data, mode, visit) {
     talk.push(element('p', `Waits for others to connect: ${listening.map(([protocol, port]) => `${protocol} port ${port}`).join(', ')}.`, 'muted'));
   }
   panels(box, [['family: who started whom', ...family], ['who it exchanges data with', ...talk]]);
-  const body = box.lastChild.lastChild;
+  const body = box.querySelectorAll(':scope > section > .body')[1];
   if (partners.length) {
     const height = Math.max(body.clientHeight - 90, 260);
     body.prepend(diagram(partners, data.name, Math.max(body.clientWidth - 4, 420), height, visit));

@@ -202,6 +202,14 @@ is kept by the browser.
 The panels show the busiest programs, the course of the last minutes, the load
 of each processor, readings of the machine and a list of events.
 
+Every panel can be arranged. `–` folds it away, `×` closes it, `panels ▾`
+opens it again, and its edges can be dragged: the left column, each panel in it,
+the card, the guide and the timeline. In the inspector, `⤢` lets one panel fill
+the page (`Esc` goes back), `×` closes it and a `+` button beside the tabs
+brings it back, and the lines between panels can be dragged. Double-clicking an
+edge gives its usual size, and `usual layout` undoes everything. The browser
+keeps the arrangement.
+
 | Action                          | How                                         |
 |---------------------------------|---------------------------------------------|
 | turn, move, zoom                | drag, drag with the right button, wheel     |
@@ -214,7 +222,8 @@ of each processor, readings of the machine and a list of events.
 | calm, normal, everything        | `1`, `2`, `3`                               |
 | choose single things            | `details` or `D`                            |
 | change the look                 | `V`: normal, thermal, night vision, old screen |
-| whole city, from above, panels  | `0`, `T`, `P`                               |
+| whole city, from above          | `0`, `T`                                    |
+| hide or show all panels         | `P`                                         |
 
 The server keeps the last 15 minutes (at most 96 MB) in memory, and nothing on
 disk. Files, threads and command lines of processes can only be read for the
@@ -360,7 +369,8 @@ frame or totals.
 - `src/live/nav.rs`: the paths through the tabs
 - `src/live/web/`: the live web
 - `src/watch/`: what the live web and the city watch
-- `src/serve/`: the web server, with the page in `assets/`
+- `src/serve/`: the web server, with the page in `assets/`; `assets/layout.js`
+  arranges the panels
 - `src/memory.rs`: physical memory and address spaces
 - `src/sockets.rs`, `src/files.rs`, `src/services.rs`: network sockets, open
   files and control groups

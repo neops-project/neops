@@ -263,10 +263,9 @@ camera.position.copy(HOME).multiplyScalar(150);
 // Where to stand, looking from `direction`, so that all `corners` are seen
 // between the panels.
 function fit(direction, corners) {
-  const { ranking, sparks, coreload, readings, events, timeline, legend } = app.show;
-  const panels = ranking || sparks || coreload || readings || events;
-  const left = !panels || document.body.classList.contains('bare') ? 0 : 280;
-  const bottom = (legend ? 28 : 0) + (timeline ? 60 : 0) + 8;
+  // Hidden panels have no size.
+  const left = $('left').querySelector(':scope > section:not([hidden])') ? $('left').offsetWidth + ($('left').offsetWidth ? 10 : 0) : 0;
+  const bottom = document.querySelector('footer').offsetHeight + $('timeline').offsetHeight + 8;
   // The picture is moved by half the guide, which leaves this much less room
   // on either side.
   const beside = guide() / innerWidth;

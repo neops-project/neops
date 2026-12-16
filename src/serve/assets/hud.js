@@ -408,11 +408,10 @@ for (const [look, title] of [['normal', 'normal'], ['thermal', 'thermal'], ['nig
 
 $('reset').onclick = () => view(HOME, allCorners());
 $('top').onclick = () => view(ABOVE, allCorners());
-const bare = () => {
+export const bare = () => {
   document.body.classList.toggle('bare');
   view(HOME, allCorners());
 };
-$('panel').onclick = bare;
 
 // -------------------------------------------------------------------- search
 
