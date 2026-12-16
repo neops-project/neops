@@ -29,6 +29,16 @@ const pipeline = c => {
   return to && [from, to];
 };
 const zombie = c => c.find(p => p.state === 'Z' && c.find(q => q.pid === p.parent && q.command.includes('os.fork')).length);
+const equals = c => yeses(c).filter(p => p.cores === '0' && p.nice === 0).slice(0, 2);
+// The one that holds the lesson's lock, which has started its command, and one
+// that waits and therefore has not.
+const locks = c => {
+  const found = c.find(p => p.name === 'flock' && p.command.includes('neops-lesson.lock'));
+  const started = f => c.find(p => p.parent === f.pid).length > 0;
+  return [found.find(started), found.find(f => !started(f))];
+};
+const stuck = c => c.find(p => p.name === 'python3' && p.command.includes('args=p, daemon'));
+const filler = c => c.find(p => p.name === 'python3' && p.command.includes('* 100_000_000'));
 const server = c => c.find(p => p.files.some(f => f[2] === 'tcp port 8765 (waiting)'));
 
 // A button that opens the inspector for the first of these processes.
@@ -174,6 +184,51 @@ export const LESSONS = [
     ],
   },
   {
+    id: 'scheduling',
+    title: 'Who goes next: scheduling',
+    steps: [
+      {
+        text: [
+          'When more threads are ready than there are cores, the **scheduler** picks who goes next. Three numbers judge its choices: **waiting** (ready, but not running), **turnaround** (from arrival to done) and **response** (from arrival to the first turn).',
+          'Below, a few jobs share one core. Change the jobs or the algorithm and watch the chart.',
+        ],
+        sim: 'schedule',
+      },
+      {
+        title: 'One long job first',
+        text: ['**First come, first served** runs jobs in the order they arrive. A long one in front makes all the others wait: the **convoy effect**.'],
+        task: { id: 'convoy', text: 'Find an algorithm that waits less, on average, than first come.', done: c => { const s = c.sim('schedule'); return s.algorithm !== 'fcfs' && s.result.waiting < s.of('fcfs').waiting - 1e-9 && `${s.result.waiting.toFixed(2)} instead of ${s.of('fcfs').waiting.toFixed(2)}.`; } },
+        quiz: { id: 'sjf', q: 'Why can a real system not simply run the shortest job first?', a: ['it does not know beforehand how long a job will run', 'short jobs matter less', 'it would be slower for every job'], right: 0, why: 'It can only guess from the past. And long jobs must not wait for ever, which is called **starvation**.' },
+      },
+      {
+        title: 'Taking turns',
+        text: ['**Round robin** gives each job a turn of at most one **quantum**, then puts it at the end of the queue.'],
+        task: { id: 'turns', text: 'Choose round robin with a quantum of 2 or less, and see every job get an early first turn.', done: c => { const s = c.sim('schedule'); return s.algorithm === 'rr' && s.quantum <= 2 && s.result.response < s.of('fcfs').response && `Response ${s.result.response.toFixed(2)} on average, instead of ${s.of('fcfs').response.toFixed(2)}.`; } },
+      },
+      {
+        task: { id: 'long', text: 'Now make the quantum so long that round robin does the same as first come.', done: c => { const s = c.sim('schedule'); return s.algorithm === 'rr' && s.jobs.length > 1 && s.quantum >= Math.max(...s.jobs.map(j => j.burst)) && 'Nobody is ever interrupted.'; } },
+        quiz: { id: 'quantum', q: 'What goes wrong with a very short quantum?', a: ['jobs never finish', 'the core spends much of its time switching instead of working', 'long jobs run first'], right: 1, why: 'Every switch costs time, and the new thread finds the processor’s caches cold.' },
+      },
+      {
+        title: 'Arriving later',
+        text: ['Choose “arriving one by one”. **Shortest remaining** is shortest job with **preemption**: a shorter job that arrives takes the core at once.'],
+        task: { id: 'preempt', text: 'With jobs that arrive at different times, let shortest remaining beat shortest job.', done: c => { const s = c.sim('schedule'); return s.algorithm === 'srtf' && s.result.waiting < s.of('sjf').waiting - 1e-9 && `${s.result.waiting.toFixed(2)} against ${s.of('sjf').waiting.toFixed(2)}.`; } },
+      },
+      {
+        title: 'On your machine',
+        text: ['Linux takes turns too. Put two equal `yes` on one core, in the same terminal, and each should get about half.'],
+        run: ['taskset -c 0 yes > /dev/null &', 'taskset -c 0 yes > /dev/null &'],
+        task: { id: 'halves', text: 'See two equal processes share a core.', done: c => { const two = equals(c); return two.length === 2 && two.every(p => c.cpu(p) > 35 && c.cpu(p) < 65) && `${two.map(p => `${Math.round(c.cpu(p))}%`).join(' and ')}.`; } },
+        meters: c => equals(c).map(p => share(c, p)),
+      },
+      {
+        text: ['Linux’s own scheduler is called **EEVDF**. Roughly: it tracks how much processor time each thread is owed, and runs one that is owed with the nearest deadline. A turn lasts a few milliseconds. End the two:'],
+        run: 'pkill -x yes',
+        task: { id: 'over', text: 'End both.', done: c => c.sawBefore('equals', yeses(c).length) && 'Gone.' },
+      },
+    ],
+  },
+  {
     id: 'priority',
     title: 'Sharing a core: priorities',
     steps: [
@@ -207,13 +262,93 @@ export const LESSONS = [
           'A process can do several things at once with **threads**. They share the process’s memory and open files, but each has its own place in the program. The scheduler hands cores to threads, not to processes.',
         ],
         run: "python3 -c 'import threading, time; [threading.Thread(target=time.sleep, args=(1234,), daemon=True).start() for _ in range(4)]; time.sleep(1234)'",
-        task: { id: 'five', text: 'Start a process with five threads.', done: c => { const p = python(c, 'threading').find(x => x.threads >= 5); return p && `PID ${p.pid} has ${p.threads} threads.`; } },
-        buttons: [look('see its threads', c => python(c, 'threading')[0], 'overview')],
+        task: { id: 'five', text: 'Start a process with five threads.', done: c => { const p = python(c, 'range(4)').find(x => x.threads >= 5); return p && `PID ${p.pid} has ${p.threads} threads.`; } },
+        buttons: [look('see its threads', c => python(c, 'range(4)')[0], 'overview')],
       },
       {
         text: ['On the page “what it does”, **right now** lists what each thread is waiting for. `Ctrl+C` ends the process, and all its threads with it.'],
-        task: { id: 'seen', text: 'Look at its threads in neops.', done: c => inspected(c, x => python(x, 'threading')[0], 'overview') && 'Under “right now” you can see them sleeping.' },
+        task: { id: 'seen', text: 'Look at its threads in neops.', done: c => inspected(c, x => python(x, 'range(4)')[0], 'overview') && 'Under “right now” you can see them sleeping.' },
         quiz: { id: 'threads', q: 'What do the threads of one process share?', a: ['memory and open files', 'nothing', 'the same place in the program'], right: 0, why: 'That makes them cheap and able to work together, and also lets them get in each other’s way.' },
+      },
+    ],
+  },
+  {
+    id: 'races',
+    title: 'Sharing data: races and locks',
+    steps: [
+      {
+        text: [
+          'Threads share memory, which lets them work together and makes it easy to go wrong. Adding one to a number looks like a single action but is three: read it, add, write it back. The scheduler may switch between any two.',
+          'Two threads each add one to a shared sum. You are the scheduler: step them in any order.',
+        ],
+        sim: 'race',
+      },
+      {
+        task: { id: 'lost', text: 'Without a lock, make the sum end up as 1 instead of 2.', done: c => { const s = c.sim('race'); return !s.lock && s.done && s.counter === 1 && 'Both read 0, both wrote 1. One addition is lost.'; } },
+      },
+      {
+        text: ['This is a **race condition**: the result depends on timing. The part that must not be interleaved is the **critical section**. A **lock** (mutex) lets only one thread into it at a time.'],
+        task: { id: 'locked', text: 'With the lock, let A take it and then try to step B before A is done. Finish both.', done: c => { const s = c.sim('race'); return s.lock && s.done && s.waited && s.counter === 2 && 'B had to wait, and the sum is 2.'; } },
+        quiz: { id: 'critical', q: 'Why does the lock help?', a: ['it makes the threads faster', 'only one thread at a time can be between reading and writing', 'it stops the scheduler'], right: 1, why: 'The scheduler still switches as it likes; the other thread just cannot get in.' },
+      },
+      {
+        title: 'For real',
+        text: ['Two shell loops each add 1 to a number in a file, 200 times. The total should be 400, and is usually far less:'],
+        run: ['cd "$(mktemp -d)" && echo 0 > n', 'add() { for i in $(seq 200); do echo $(($(cat n) + 1)) > n; done; }; add & add & wait; cat n'],
+      },
+      {
+        text: ['`flock` holds a lock on a file while a command runs. With it the total is 400:'],
+        run: "echo 0 > n; add() { for i in $(seq 200); do flock lock sh -c 'echo $(($(cat n) + 1)) > n'; done; }; add & add & wait; cat n",
+      },
+      {
+        title: 'Watch one wait',
+        text: ['Take a lock and keep it for a minute:'],
+        run: 'flock "$XDG_RUNTIME_DIR/neops-lesson.lock" sleep 60',
+      },
+      {
+        text: ['While it runs, ask for the same lock in a **second** terminal:'],
+        run: 'flock "$XDG_RUNTIME_DIR/neops-lesson.lock" echo my turn',
+        task: { id: 'wait', text: 'Have one process wait for the other’s lock.', done: c => { const [holder, waiter] = locks(c); return holder && waiter && `PID ${waiter.pid} sleeps until PID ${holder.pid} gives the lock back.`; } },
+        buttons: [look('what is the second one doing?', c => locks(c)[1], 'overview')],
+      },
+    ],
+  },
+  {
+    id: 'deadlock',
+    title: 'Deadlock',
+    steps: [
+      {
+        text: [
+          'Locks bring a new danger. If one thread holds lock 1 and wants lock 2, while another holds 2 and wants 1, both wait for ever: a **deadlock**.',
+        ],
+        sim: 'deadlock',
+      },
+      {
+        task: { id: 'stuck', text: 'With “opposite order”, bring the two threads into a deadlock.', done: c => { const s = c.sim('deadlock'); return s.scene === 'crossed' && s.stuck && 'Neither can go on, and neither will give up what it has.'; } },
+      },
+      {
+        text: ['It takes four things at once: a lock only one can hold, holding one while waiting for another, no way to take a lock away, and a **circle** of waiting. Break any one and it cannot happen.'],
+        task: { id: 'order', text: 'Choose “same order” and bring both to the end.', done: c => { const s = c.sim('deadlock'); return s.scene === 'ordered' && s.finished && 'One waited a while, but no circle could form.'; } },
+      },
+      {
+        title: 'The dining philosophers',
+        text: ['Five philosophers sit at a round table, with one fork between each two. Each takes one neighbouring fork, then the other, eats, and puts both back.'],
+        task: { id: 'table', text: 'Deadlock all five.', done: c => { const s = c.sim('deadlock'); return s.scene === 'table' && s.stuck && 'Each holds one fork and waits for the next, all round the table.'; } },
+      },
+      {
+        task: { id: 'lefty', text: 'Let one be left-handed, and get everyone fed.', done: c => { const s = c.sim('deadlock'); return s.scene === 'lefty' && s.finished && 'One who reaches the other way breaks the circle.'; } },
+        quiz: { id: 'order', q: 'Why does taking locks in one agreed order prevent deadlock?', a: ['a circle of waiting can no longer form', 'threads then never wait', 'the locks are taken faster'], right: 0, why: 'Whoever holds the highest lock can always go on.' },
+      },
+      {
+        title: 'For real',
+        text: ['Two threads of this program take two locks in opposite order, a second apart:'],
+        run: "python3 -c 'from threading import Thread, Lock; from time import sleep; a, b = Lock(), Lock(); go = lambda x, y: (x.acquire(), sleep(1), y.acquire()); ts = [Thread(target=go, args=p, daemon=True) for p in ((a, b), (b, a))]; [t.start() for t in ts]; [t.join() for t in ts]'",
+        task: { id: 'real', text: 'Make a real deadlock.', done: c => { const p = stuck(c)[0]; return p && p.threads >= 3 && `PID ${p.pid} has ${p.threads} threads that wait for each other. It will never finish.`; } },
+        buttons: [look('see its threads', c => stuck(c)[0], 'overview')],
+      },
+      {
+        text: ['Nothing crashes and no error appears: it just sits there, using no processor. Under **right now** the inspector shows what the threads wait for. Only ending it helps: `Ctrl+C`.'],
+        task: { id: 'gone', text: 'End it.', done: c => c.sawBefore('deadlock', stuck(c).length) && 'The kernel took back its locks with its memory.' },
       },
     ],
   },
@@ -321,6 +456,48 @@ export const LESSONS = [
         task: { id: 'used', text: 'Wait until it has written.', done: c => { const p = python(c, 'MAP_PRIVATE').find(x => x.memory > 180000); return p && `Now ${kib(p.memory)} are in RAM.`; } },
         text: ['On the memory page the floor **other private memory** grows. `Ctrl+C` when you are done.'],
         quiz: { id: 'gigabyte', q: 'A program asks for 1 GB and never touches it. How much RAM does that take?', a: ['1 GB', 'almost none', '500 MB'], right: 1, why: 'Pages are only given out when they are first used.' },
+      },
+    ],
+  },
+  {
+    id: 'paging',
+    title: 'Running short: page replacement',
+    steps: [
+      {
+        text: [
+          'When RAM is full and a page is needed, the kernel must pick one to throw out, writing it to **swap** first if nothing else holds its content. Asking for a page that is not in RAM is a **page fault**.',
+          'Below, a program asks for pages one after another, and there are only a few frames to hold them. The fewer faults, the better.',
+        ],
+        sim: 'pages',
+      },
+      {
+        text: ['**First in, first out** throws out the oldest. **LRU** throws out what was not used for the longest. **Clock** comes close to LRU cheaply, with one “used” bit per page. **Optimal** throws out what is needed furthest in the future; no real system knows that, so it is only a yardstick.'],
+        task: { id: 'optimal', text: 'See what the best possible choice would be: choose “optimal”.', done: c => { const s = c.sim('pages'); return s.algorithm === 'opt' && s.faults < s.of('fifo') && `${s.faults} faults, where first in, first out has ${s.of('fifo')}.`; } },
+      },
+      {
+        title: 'More memory, more faults',
+        text: ['Choose “Belady’s string” and first in, first out. Compare 3 frames with 4.'],
+        task: { id: 'belady', text: 'Find a case where one more frame gives more faults.', done: c => { const s = c.sim('pages'); return s.algorithm === 'fifo' && s.frames > 1 && s.faults > s.of('fifo', s.frames - 1) && `${s.frames} frames: ${s.faults} faults. ${s.frames - 1} frames: ${s.of('fifo', s.frames - 1)}. This is **Belady’s anomaly**.`; } },
+      },
+      {
+        title: 'Thrashing',
+        text: ['Choose “a loop”, five pages over and over, with LRU and 4 frames.'],
+        task: { id: 'thrash', text: 'Make every single request a fault under LRU.', done: c => { const s = c.sim('pages'); return s.algorithm === 'lru' && s.length >= 10 && s.faults === s.length && 'Each page is thrown out just before it is wanted. A system like this mostly moves pages about: it **thrashes**.'; } },
+        quiz: { id: 'lru', q: 'Why is LRU usually a good guess all the same?', a: ['programs tend to use again what they used recently', 'old pages are smaller', 'it knows the future'], right: 0, why: 'This is called **locality**.' },
+      },
+      {
+        title: 'Faults on your machine',
+        text: ['A fault also happens the first time a program touches memory it asked for: only then does the kernel hand it a page. This one waits 8 seconds and then fills 100 MB:'],
+        run: "python3 -c 'import time; time.sleep(8); a = b\"x\" * 100_000_000; time.sleep(1234)'",
+        task: { id: 'faults', text: 'Watch the faults happen.', done: c => { const p = filler(c)[0]; return p && p.faults > 20000 && `${p.faults.toLocaleString('en-US')} page faults: about one for each 4 KiB page of the 100 MB.`; } },
+        meters: c => filler(c).slice(0, 1).flatMap(p => [
+          { label: 'page faults', share: p.faults / 30000, text: p.faults.toLocaleString('en-US') },
+          { label: 'in RAM', share: p.memory / 130000, text: kib(p.memory) },
+        ]),
+        buttons: [look('see its memory', c => filler(c)[0], 'map')],
+      },
+      {
+        text: ['These are **minor** faults: there was a free page to give. A **major** fault has to wait for the drive and takes thousands of times as long. `Ctrl+C` when you are done.'],
       },
     ],
   },

@@ -9,7 +9,7 @@ use std::time::Duration;
 use super::{detail, hardware, learn, person, rights, Asked, Shared};
 
 /// The page and its parts, which are built into neops.
-const FILES: [(&str, &str, &str); 16] = [
+const FILES: [(&str, &str, &str); 18] = [
     ("/", "text/html", include_str!("assets/index.html")),
     ("/style.css", "text/css", include_str!("assets/style.css")),
     ("/main.js", SCRIPT, include_str!("assets/main.js")),
@@ -26,6 +26,12 @@ const FILES: [(&str, &str, &str); 16] = [
     ("/flame.js", SCRIPT, include_str!("assets/flame.js")),
     ("/learn.js", SCRIPT, include_str!("assets/learn.js")),
     ("/lessons.js", SCRIPT, include_str!("assets/lessons.js")),
+    ("/sims.js", SCRIPT, include_str!("assets/sims.js")),
+    (
+        "/algorithms.js",
+        SCRIPT,
+        include_str!("assets/algorithms.js"),
+    ),
 ];
 const SCRIPT: &str = "text/javascript";
 const THREE: &str = include_str!("assets/vendor/three.module.min.js");

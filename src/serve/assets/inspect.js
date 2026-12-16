@@ -15,6 +15,7 @@ export const ago = seconds => seconds < 1 ? 'now' : seconds < 90 ? `${Math.round
 const WAITS = [
   [/^ep_poll|^do_epoll/, 'waiting for news on its connections and files'],
   [/^futex|^do_futex|__futex/, 'waiting for another thread'],
+  [/^locks_lock|^flock_lock|^do_lock_file|^fcntl_setlk/, 'waiting for a file lock'],
   [/^do_sys_poll|^do_poll|^poll_schedule|^do_select|^core_sys_select/, 'waiting for one of several files or connections'],
   [/pipe_read|anon_pipe_read|pipe_wait/, 'waiting for data from a pipe'],
   [/pipe_write/, 'waiting for room in a pipe'],

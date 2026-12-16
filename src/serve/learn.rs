@@ -9,7 +9,7 @@ use super::json;
 use crate::process::{self, field, read_lossy, sanitize};
 
 /// The programs the exercises use.
-const PRACTICE: [&str; 5] = ["sleep", "yes", "cat", "tail", "python3"];
+const PRACTICE: [&str; 6] = ["sleep", "yes", "cat", "tail", "python3", "flock"];
 const PROCESSES: usize = 60;
 const DESCRIPTORS: usize = 8;
 
@@ -155,6 +155,8 @@ fn practice(pid: u32, uid: u32, sockets: &Sockets) -> Option<String> {
         ("memory", number("VmRSS").to_string()),
         ("size", number("VmSize").to_string()),
         ("threads", number("Threads").to_string()),
+        // Page faults, those that needed the drive included.
+        ("faults", (value(7)? + value(9)?).to_string()),
         ("nice", value(16)?.to_string()),
         (
             "cores",

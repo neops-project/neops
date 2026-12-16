@@ -222,10 +222,15 @@ present, not for the past.
 
 ### Learning with it
 
-`? learn` in the header, or the key `L`, opens a guide beside the city: thirteen
-short chapters on how Linux works and how to see it with neops, from processes,
-the scheduler and priorities to threads, system calls, file descriptors, pipes,
-signals, memory, zombies, the network and permissions.
+`? learn` in the header, or the key `L`, opens a guide beside the city:
+seventeen short chapters on how Linux works and how to see it with neops, from
+processes, scheduling and priorities to threads, race conditions, deadlocks,
+system calls, file descriptors, pipes, signals, memory, page replacement,
+zombies, the network and permissions.
+
+Scheduling, races, deadlocks and page replacement come with simulators: the
+textbook algorithms, to play through step by step, followed by the same thing
+happening on your own machine.
 
 You try things in a terminal and the guide ticks them off when it sees them
 happen, shows live meters for your processes and opens the inspector where

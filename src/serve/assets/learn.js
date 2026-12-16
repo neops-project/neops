@@ -7,6 +7,7 @@ import { programs } from './city.js';
 import { allCorners } from './hud.js';
 import { LESSONS, LAYERS, STATES } from './lessons.js';
 import { inspect } from './inspect.js';
+import { SIMULATORS } from './sims.js';
 
 const STORED = 'neops.learn';
 let progress = { chapter: 'start', done: {}, open: false };
@@ -27,6 +28,8 @@ let seen = new Set();
 let turned = false;
 let searched = false;
 let layer = null;
+// The simulators of the open chapter.
+let sims = {};
 // Processor shares and rates come from the difference of two looks.
 let ticks = new Map();
 let shares = new Map();
@@ -41,6 +44,7 @@ const context = {
   app,
   get machine() { return data.machine; },
   find: wanted => data.processes.filter(wanted),
+  sim: name => sims[name]?.state(),
   cpu: p => shares.get(p.pid) ?? 0,
   rate: name => rates[name] ?? 0,
   turned: () => turned,
@@ -259,6 +263,10 @@ function drawStep(lesson, step) {
     box.append(text);
   }
   if (step.diagram === 'layers') box.append(layers());
+  if (step.sim) {
+    sims[step.sim] = SIMULATORS[step.sim](update);
+    box.append(sims[step.sim].box);
+  }
   if (step.run) box.append(commands(step));
   if (step.task) box.append(task(lesson, step));
   if (step.diagram === 'states') box.append(states(step));
@@ -286,6 +294,7 @@ function open(id) {
   keep();
   updates = [];
   seen = new Set();
+  sims = {};
   turned = false;
   searched = false;
   layer = null;

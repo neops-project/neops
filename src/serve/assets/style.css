@@ -424,3 +424,50 @@ body.learning footer { overflow: hidden; white-space: nowrap; }
 .state { display: flex; justify-content: space-between; gap: 8px; border: 1px solid #1c2842; border-radius: 4px; padding: 2px 8px; }
 .state b { font-weight: normal; white-space: pre; }
 .state.now { border-color: #ffcf5e; background: #3a3010; color: #fff; }
+
+/* The simulators of the tutorial. */
+.sim { border: 1px solid #22304e; border-radius: 5px; background: #070b17; padding: 8px; margin: 6px 0; }
+.sim-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 6px; }
+.sim input { font: inherit; width: 46px; color: #e8eefb; background: #111a30; border: 1px solid #24345a; border-radius: 3px; padding: 1px 4px; }
+.sim input.wide { width: 100%; letter-spacing: 3px; }
+.sim button:disabled { opacity: 0.35; cursor: default; }
+.sim table { border-collapse: collapse; margin-bottom: 6px; font-variant-numeric: tabular-nums; }
+.sim th { font-weight: normal; color: #66779a; }
+.sim th, .sim td { text-align: right; padding: 1px 8px 1px 0; }
+.sim th:first-child, .sim td:first-child { text-align: left; }
+.sim .job { border-left: 9px solid; padding-left: 5px; }
+.gantt { display: flex; gap: 2px; height: 26px; }
+.gantt div { flex-basis: 0; min-width: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; border-radius: 3px; color: #fff; font-size: 10px; }
+.gantt .idle { border: 1px dashed #3a4d78; }
+.sim .scale { justify-content: space-between; }
+.compare { margin-top: 8px; }
+.compare > div:not(:first-child) { display: grid; grid-template-columns: 152px 1fr 38px; gap: 8px; align-items: center; color: #8fa0bf; }
+.compare > div.on { color: #fff; }
+.compare span:nth-child(2) { height: 8px; }
+.compare i { display: block; height: 100%; border-radius: 0 4px 4px 0; background: #2b4a7d; }
+.compare .on i { background: #338ced; }
+.compare b { font-weight: normal; text-align: right; font-variant-numeric: tabular-nums; }
+.pages { overflow-x: auto; margin-bottom: 4px; }
+.pages > div { display: flex; gap: 2px; margin-bottom: 2px; width: max-content; }
+.pages b { font-weight: normal; width: 64px; flex: none; position: sticky; left: 0; background: #070b17; }
+.pages span { width: 17px; flex: none; text-align: center; border: 1px solid transparent; border-radius: 3px; background: #101830; }
+.pages span.ref { background: none; color: #7fb0ff; }
+.pages span.new { border-color: #ffcf5e; color: #fff; background: #3a3010; }
+.pages span.fault { background: none; color: #ff8a96; }
+.threads { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.thread-box { border: 1px solid #1c2842; border-radius: 4px; padding: 6px; }
+.thread-box > div { border-left: 2px solid transparent; padding-left: 5px; }
+.thread-box > div.next { border-color: #ffcf5e; color: #fff; }
+.thread-box > div.past { color: #56678a; }
+.thread-box > div.waits, .sim p.alarm { color: #ff8a96; }
+.thread-box > button { margin-top: 4px; }
+.sum { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; }
+.sum b { font-size: 24px; color: #fff; }
+.actor { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; border: 1px solid #1c2842; border-radius: 4px; padding: 3px 6px; margin-bottom: 3px; }
+.actor.stuck { border-color: #8a2b39; background: #220f16; }
+.actor b { font-weight: normal; width: 62px; }
+.actor span { border: 1px solid #24345a; border-radius: 3px; padding: 0 5px; color: #8fa0bf; }
+.actor span.held { background: #1d4f91; border-color: #3a7bd0; color: #fff; }
+.actor span.waits { border: 1px dashed #ff8a96; color: #ff8a96; }
+.actor span.done { border: none; color: #5dff9b; }
+.actor button { margin-left: auto; }
