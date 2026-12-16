@@ -200,11 +200,11 @@ impl Dialog {
             }
             Dialog::Help => {
                 for (keys, what) in [
-                    ("1-5, Tab", "switch between the five views"),
-                    ("↑↓ ← →", "move around"),
-                    ("Enter", "details, or dig deeper"),
-                    ("Esc", "go back"),
-                    ("v", "see the address space of a process"),
+                    ("Enter, →", "go into what is selected"),
+                    ("Esc, ←", "back the way you came (or right click)"),
+                    ("1-5, Tab", "switch tabs; same number again: its top"),
+                    ("↑↓ ← →", "move around in pictures"),
+                    ("g v", "family graph, or memory of a process"),
                     ("e", "explain the selection (System view)"),
                     ("/", "search by name, command, user or PID"),
                     ("k", "end a process (SIGTERM)"),

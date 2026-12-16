@@ -37,6 +37,8 @@ fn mouse(report: &str) -> Option<Key> {
             column: column.checked_sub(1)?,
             row: row.checked_sub(1)?,
         }),
+        // The right button goes back.
+        2 if pressed => Some(Key::Escape),
         64 => Some(Key::ScrollUp),
         65 => Some(Key::ScrollDown),
         _ => None,
@@ -109,9 +111,10 @@ mod tests {
     #[test]
     fn decodes_the_mouse() {
         assert_eq!(
-            parse(b"\x1b[<0;10;3M\x1b[<0;10;3m\x1b[<65;1;1Mq"),
+            parse(b"\x1b[<0;10;3M\x1b[<0;10;3m\x1b[<2;1;1M\x1b[<65;1;1Mq"),
             [
                 Key::Click { column: 9, row: 2 },
+                Key::Escape,
                 Key::ScrollDown,
                 Key::Char('q')
             ]

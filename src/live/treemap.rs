@@ -222,7 +222,7 @@ pub fn render(
     lines.extend(canvas.lines());
     lines.push(vec![span(
         FAINT,
-        "  arrows select   enter list its processes   m memory   c CPU",
+        "  arrows select   enter shows its processes   m memory   c CPU",
     )]);
     let tiles = tiles
         .into_iter()

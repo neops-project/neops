@@ -1,9 +1,13 @@
 //! The full-screen task manager.
+//!
+//! Navigation works the same everywhere: Enter goes into what is selected,
+//! Esc goes back the way you came, and the path bar shows both.
 
 mod dialog;
 mod explore;
 mod graph;
 mod input;
+mod nav;
 mod performance;
 mod sampler;
 mod terminal;
@@ -23,7 +27,9 @@ use crate::ui::{self, span, Line};
 use crate::{dashboard, Options, Sort};
 
 use dialog::{Dialog, Outcome};
+use explore::{Goto, Level};
 use input::Key;
+use nav::{Cursor, ListPage, Nav, Page, TABS};
 use sampler::Sampler;
 use treemap::Measure;
 
@@ -35,28 +41,15 @@ const MIN_LIST_ROWS: usize = 5;
 const FRAME: Duration = Duration::from_millis(200);
 /// How long a message stays in the bottom line.
 const MESSAGE_TIME: Duration = Duration::from_secs(4);
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Tab {
-    Processes,
-    Graph,
-    Map,
-    Performance,
-    System,
-}
-
-const TABS: [(Tab, &str); 5] = [
-    (Tab::Processes, "1 Processes"),
-    (Tab::Graph, "2 Graph"),
-    (Tab::Map, "3 Memory map"),
-    (Tab::Performance, "4 Performance"),
-    (Tab::System, "5 System"),
-];
+/// The tab bar and the path bar.
+const HEADER_ROWS: usize = 2;
 
 /// What a click on a part of the screen does.
 #[derive(Debug, Clone, PartialEq)]
 enum Action {
-    Show(Tab),
+    Tab(usize),
+    /// Back to the page at this depth of the path.
+    Back(usize),
     Select(u32),
     Focus(u32),
     Tile(String),
@@ -76,35 +69,6 @@ fn window(total: usize, space: usize, selected: usize, scroll: &mut usize) -> Ra
     }
     *scroll = (*scroll).min(total.saturating_sub(space));
     *scroll..(*scroll + space).min(total)
-}
-
-/// The selected line of the list. It stays with a process while the list is
-/// re-sorted; before the user moves it, it stays at the top.
-#[derive(Default)]
-struct Cursor {
-    pid: Option<u32>,
-    row: usize,
-}
-
-impl Cursor {
-    /// Finds the line to select in a list showing `pids`.
-    fn locate(&mut self, pids: &[u32]) -> usize {
-        self.row = match self.pid {
-            Some(pid) => pids
-                .iter()
-                .position(|&p| p == pid)
-                // The process is gone, so stay where it was.
-                .unwrap_or(self.row),
-            None => 0,
-        };
-        self.row = self.row.min(pids.len().saturating_sub(1));
-        self.row
-    }
-
-    fn move_to(&mut self, row: usize, pids: &[u32]) {
-        self.row = row.min(pids.len().saturating_sub(1));
-        self.pid = pids.get(self.row).copied();
-    }
 }
 
 /// Keeps the processes matching the search. In a tree their parents stay too,
@@ -174,40 +138,31 @@ struct Screen {
     clicks: Vec<(Rect, Action)>,
 }
 
+/// Everything that stays the same whichever page is shown.
 struct App {
     options: Options,
     users: HashMap<u32, String>,
     /// neops and the processes it runs inside of.
     ancestors: Vec<u32>,
     sampler: Sampler,
-    tab: Tab,
+    nav: Nav,
     dialog: Option<Dialog>,
     message: Option<(String, &'static str, Instant)>,
     paused: bool,
     interval: usize,
     /// Set after an action, to show its effect soon.
     refresh_at: Option<Instant>,
-
-    search: String,
+    /// Whether the search text is being typed.
     searching: bool,
-    cursor: Cursor,
-    scroll: usize,
-    detail_open: bool,
-    /// The processes in the list as last drawn.
-    listed: Vec<u32>,
-    page: usize,
-
-    focus: Option<u32>,
-    /// The parent of the focus, to go to if the focus exits.
-    focus_parent: Option<u32>,
-
     measure: Measure,
-    tile: usize,
-    items: Vec<treemap::Item>,
-    tiles: Vec<(usize, Rect)>,
-
-    explorer: explore::Explorer,
     started: Instant,
+
+    // What was last drawn, which key presses refer to.
+    listed: Vec<u32>,
+    page_rows: usize,
+    programs: Vec<treemap::Item>,
+    tiles: Vec<(usize, Rect)>,
+    items: Vec<explore::Item>,
 }
 
 impl App {
@@ -226,27 +181,20 @@ impl App {
             users: process::user_names(),
             ancestors,
             sampler,
-            tab: Tab::Processes,
+            nav: Nav::default(),
             dialog: None,
             message: None,
             paused: false,
             interval: 1,
             refresh_at: None,
-            search: String::new(),
             searching: false,
-            cursor: Cursor::default(),
-            scroll: 0,
-            detail_open: false,
-            listed: Vec::new(),
-            page: 1,
-            focus: None,
-            focus_parent: None,
             measure: Measure::Memory,
-            tile: 0,
-            items: Vec::new(),
-            tiles: Vec::new(),
-            explorer: explore::Explorer::default(),
             started: Instant::now(),
+            listed: Vec::new(),
+            page_rows: 1,
+            programs: Vec::new(),
+            tiles: Vec::new(),
+            items: Vec::new(),
         }
     }
 
@@ -254,20 +202,162 @@ impl App {
         self.sampler.processes.iter().find(|p| p.pid == pid)
     }
 
+    fn name_of(&self, pid: u32) -> String {
+        self.find(pid).map_or(format!("PID {pid}"), |p| {
+            format!("{} {pid}", ui::narrow(&program_name(&p.command)))
+        })
+    }
+
     fn say(&mut self, style: &'static str, text: String) {
         self.message = Some((text, style, Instant::now()));
+    }
+
+    fn animates(&self) -> bool {
+        matches!(self.nav.page(), Page::System(frame) if frame.level == Level::Overview)
+    }
+
+    // Where we are and where we can go.
+
+    /// The name of a page in the path. `before` is the page it was reached from.
+    fn label(&self, page: &Page, before: Option<&Page>) -> String {
+        // Do not repeat the name of a process whose details we came from.
+        let came_from = |pid: u32| matches!(before, Some(Page::List(l)) if l.detail && l.cursor.pid == Some(pid));
+        match page {
+            Page::List(list) => match list.cursor.pid.filter(|_| list.detail) {
+                Some(pid) => self.name_of(pid),
+                None if list.search.is_empty() => TABS[0].to_string(),
+                None => format!("{} “{}”", TABS[0], list.search),
+            },
+            Page::Graph { focus, .. } => match focus.filter(|_| before.is_some()) {
+                Some(pid) if came_from(pid) => "its family".to_string(),
+                Some(pid) => format!("family of {}", self.name_of(pid)),
+                None => TABS[1].to_string(),
+            },
+            Page::Map { .. } => TABS[2].to_string(),
+            Page::Performance => TABS[3].to_string(),
+            Page::System(frame) => match &frame.level {
+                Level::Overview => TABS[4].to_string(),
+                Level::Memory => "Memory".to_string(),
+                Level::Program(name) => ui::narrow(name),
+                Level::Space(pid) if came_from(*pid) => "its memory".to_string(),
+                Level::Space(pid) => format!("memory of {}", self.name_of(*pid)),
+            },
+        }
+    }
+
+    /// What Enter would open.
+    fn ahead(&self) -> Option<String> {
+        match self.nav.page() {
+            Page::List(list) if list.detail => list
+                .cursor
+                .pid
+                .filter(|&pid| self.find(pid).is_some())
+                .map(|pid| format!("memory of {}", self.name_of(pid))),
+            Page::List(list) => self
+                .listed
+                .get(list.cursor.row)
+                .map(|&pid| format!("details of {}", self.name_of(pid))),
+            Page::Graph { focus, .. } => {
+                focus.map(|pid| format!("details of {}", self.name_of(pid)))
+            }
+            Page::Map { tile } => tile
+                .as_ref()
+                .filter(|name| *name != treemap::OTHERS)
+                .map(|name| format!("processes of {}", ui::narrow(name))),
+            Page::Performance => None,
+            Page::System(frame) => match &frame.selected(&self.items)?.goto {
+                Goto::Level(Level::Overview) | Goto::Nothing => None,
+                Goto::Level(Level::Memory) => Some("where the RAM goes".to_string()),
+                Goto::Level(Level::Program(name)) => {
+                    Some(format!("processes of {}", ui::narrow(name)))
+                }
+                Goto::Level(Level::Space(pid)) => Some(format!("memory of {}", self.name_of(*pid))),
+                Goto::Performance => Some("performance charts".to_string()),
+                Goto::Details(pid) => Some(format!("details of {}", self.name_of(*pid))),
+            },
+        }
+    }
+
+    /// The details of a process, as a page to go to.
+    fn details_of(&mut self, pid: u32) -> Page {
+        // It may run on another terminal.
+        self.options.all = true;
+        Page::List(ListPage {
+            cursor: Cursor::on(pid),
+            detail: true,
+            ..ListPage::default()
+        })
+    }
+
+    fn space_of(pid: u32) -> Page {
+        Page::System(explore::Frame::new(Level::Space(pid)))
+    }
+
+    /// Goes into what is selected.
+    fn enter(&mut self) {
+        let next = match self.nav.page().clone() {
+            Page::List(list) if list.detail => list
+                .cursor
+                .pid
+                .filter(|&pid| self.find(pid).is_some())
+                .map(Self::space_of),
+            Page::List(mut list) => self.listed.get(list.cursor.row).map(|&pid| {
+                list.cursor.pid = Some(pid);
+                // Coming back will find the same line selected.
+                *self.nav.page_mut() = Page::List(list.clone());
+                list.detail = true;
+                Page::List(list)
+            }),
+            Page::Graph { focus, .. } => focus.map(|pid| self.details_of(pid)),
+            Page::Map { tile } => tile
+                .filter(|name| name != treemap::OTHERS)
+                .map(|name| Page::System(explore::Frame::new(Level::Program(name)))),
+            Page::Performance => None,
+            Page::System(frame) => {
+                match frame.selected(&self.items).map(|item| item.goto.clone()) {
+                    Some(Goto::Level(level)) => Some(Page::System(explore::Frame::new(level))),
+                    Some(Goto::Performance) => Some(Page::Performance),
+                    Some(Goto::Details(pid)) => Some(self.details_of(pid)),
+                    Some(Goto::Nothing) | None => None,
+                }
+            }
+        };
+        if let Some(page) = next {
+            self.nav.push(page);
+            // What was drawn belongs to the page we left.
+            self.items.clear();
+        }
+    }
+
+    /// Undoes the last step: a search, an explanation or a page.
+    fn back(&mut self) {
+        match self.nav.page_mut() {
+            Page::List(list) if !list.detail && !list.search.is_empty() => {
+                list.search.clear();
+                list.cursor = Cursor::default();
+            }
+            Page::System(frame) if frame.explain => frame.explain = false,
+            _ => {
+                self.nav.back();
+                self.items.clear();
+            }
+        }
+    }
+
+    fn can_go_back(&self) -> bool {
+        self.nav.trail().len() > 1
+            || matches!(self.nav.page(), Page::List(l) if !l.search.is_empty())
     }
 
     // Drawing.
 
     fn draw(&mut self, columns: usize, rows: usize) -> Screen {
-        let body_rows = rows.saturating_sub(2);
-        let mut body = match self.tab {
-            Tab::Processes => self.draw_processes(columns, body_rows),
-            Tab::Graph => self.draw_graph(columns, body_rows),
-            Tab::Map => self.draw_map(columns, body_rows),
-            Tab::System => self.draw_system(columns, body_rows),
-            Tab::Performance => Screen {
+        let body_rows = rows.saturating_sub(HEADER_ROWS + 1);
+        let mut body = match self.nav.page().clone() {
+            Page::List(list) => self.draw_list(list, columns, body_rows),
+            Page::Graph { focus, parent } => self.draw_graph(focus, parent, columns, body_rows),
+            Page::Map { tile } => self.draw_map(tile, columns, body_rows),
+            Page::Performance => Screen {
                 lines: performance::render(
                     &self.sampler.snapshot,
                     &self.sampler.series,
@@ -276,16 +366,19 @@ impl App {
                 ),
                 clicks: Vec::new(),
             },
+            Page::System(frame) => self.draw_system(frame, columns, body_rows),
         };
         body.lines.resize(body_rows, Line::new());
 
+        // The path names what is selected, so it is drawn after the page.
         let (tabs, mut clicks) = self.tab_bar(columns);
-        // The views are drawn below the tab bar.
+        let (path, path_clicks) = self.path_bar(columns);
+        clicks.extend(path_clicks);
         clicks.extend(body.clicks.into_iter().map(|(mut area, action)| {
-            area.y += 1;
+            area.y += HEADER_ROWS;
             (area, action)
         }));
-        let mut lines = vec![tabs];
+        let mut lines = vec![tabs, path];
         lines.append(&mut body.lines);
         lines.push(self.bottom_bar(columns));
 
@@ -317,13 +410,15 @@ impl App {
     fn tab_bar(&self, columns: usize) -> (Line, Vec<(Rect, Action)>) {
         let mut line = vec![span(ui::TITLE, " ◆ neops  ")];
         let mut clicks = Vec::new();
-        for (tab, name) in TABS {
-            let active = tab == self.tab;
+        for (tab, name) in TABS.iter().enumerate() {
+            let active = tab == self.nav.tab();
+            // A tab that was left somewhere below its top says so.
+            let deeper = if self.nav.is_deep(tab) { "›" } else { "" };
             // The brackets show the active tab without color.
             let text = if active {
-                format!("[{name}]")
+                format!("[{} {name}{deeper}]", tab + 1)
             } else {
-                format!(" {name} ")
+                format!(" {} {name}{deeper} ", tab + 1)
             };
             let area = Rect {
                 x: ui::width(&line),
@@ -331,7 +426,7 @@ impl App {
                 w: text.chars().count(),
                 h: 1,
             };
-            clicks.push((area, Action::Show(tab)));
+            clicks.push((area, Action::Tab(tab)));
             let style = if active {
                 "1;38;5;255;48;5;24"
             } else {
@@ -353,6 +448,96 @@ impl App {
         (ui::fit(&line, columns), clicks)
     }
 
+    /// The way here on the left, the way on to the right.
+    fn path_bar(&self, columns: usize) -> (Line, Vec<(Rect, Action)>) {
+        let trail = self.nav.trail();
+        let names: Vec<String> = trail
+            .iter()
+            .enumerate()
+            .map(|(i, page)| self.label(page, i.checked_sub(1).map(|b| &trail[b])))
+            .collect();
+        let hint = match self.ahead() {
+            Some(place) => format!("⏎ {place} "),
+            None if matches!(self.nav.page(), Page::System(f) if matches!(f.level, Level::Space(_))) => {
+                "deepest level ".to_string()
+            }
+            None => String::new(),
+        };
+
+        // Steps in the middle make way if the path gets too long.
+        let room = columns.saturating_sub(hint.chars().count() + 9);
+        let mut hidden = 0;
+        let length = |hidden: usize| {
+            let kept: usize = names
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i == 0 || *i > hidden)
+                .map(|(_, name)| name.chars().count() + 3)
+                .sum();
+            kept + if hidden > 0 { 4 } else { 0 }
+        };
+        while hidden + 2 < names.len() && length(hidden) > room {
+            hidden += 1;
+        }
+
+        let mut clicks = Vec::new();
+        let mut line = if self.can_go_back() {
+            let area = Rect {
+                x: 1,
+                y: 1,
+                w: 7,
+                h: 1,
+            };
+            clicks.push((area, Action::Press(Key::Escape)));
+            vec![
+                span(ui::TEXT, " "),
+                span("1;38;5;255;48;5;238", " ‹ esc "),
+                span(ui::TEXT, " "),
+            ]
+        } else {
+            vec![span(ui::TEXT, " ")]
+        };
+        for (depth, name) in names.iter().enumerate() {
+            if depth > 0 && depth <= hidden {
+                if depth == 1 {
+                    line.push(span(ui::FAINT, " › …"));
+                }
+                continue;
+            }
+            if depth > 0 {
+                line.push(span(ui::FAINT, " › "));
+            }
+            let area = Rect {
+                x: ui::width(&line),
+                y: 1,
+                w: name.chars().count(),
+                h: 1,
+            };
+            clicks.push((area, Action::Back(depth)));
+            let here = depth + 1 == names.len();
+            line.push(span(if here { ui::TITLE } else { ui::MUTED }, name.clone()));
+        }
+
+        let used = ui::width(&line);
+        let space = columns.saturating_sub(used + 2);
+        let hint = ui::truncate(&hint, space);
+        let gap = columns.saturating_sub(used + hint.chars().count());
+        line.push(span(ui::TEXT, " ".repeat(gap)));
+        if !hint.is_empty() {
+            let area = Rect {
+                x: used + gap,
+                y: 1,
+                w: hint.chars().count(),
+                h: 1,
+            };
+            if hint.starts_with('⏎') {
+                clicks.push((area, Action::Press(Key::Enter)));
+            }
+            line.push(span(ui::CYAN, hint));
+        }
+        (ui::fit(&line, columns), clicks)
+    }
+
     fn bottom_bar(&self, columns: usize) -> Line {
         let mut line = vec![if self.paused {
             span("1;38;5;16;48;5;221", " PAUSED ")
@@ -360,8 +545,12 @@ impl App {
             span("1;38;5;16;48;5;114", " LIVE ")
         }];
         if self.searching {
+            let text = match self.nav.page() {
+                Page::List(list) => list.search.as_str(),
+                _ => "",
+            };
             line.push(span(ui::TITLE, "  search: "));
-            line.push(span(ui::BOLD, format!("{}█", self.search)));
+            line.push(span(ui::BOLD, format!("{text}█")));
             line.push(span(ui::MUTED, "   enter keep   esc clear"));
             return ui::fit(&line, columns);
         }
@@ -370,67 +559,62 @@ impl App {
                 line.push(span(style, format!("  {text}")));
             }
             _ => {
-                let keys: &[(&str, &str)] = match self.tab {
-                    Tab::Processes => &[
-                        ("?", "help"),
-                        ("q", "quit"),
-                        ("enter", "details"),
+                let keys: &[(&str, &str)] = match self.nav.page() {
+                    Page::List(list) if list.detail => &[
+                        ("↑↓", "other process"),
+                        ("g", "family"),
+                        ("k", "end"),
+                        ("n", "priority"),
+                        ("s", "signal"),
+                    ],
+                    Page::List(_) => &[
+                        ("↑↓", "select"),
                         ("/", "search"),
                         ("k", "end"),
-                        ("n", "priority"),
-                        ("s", "signal"),
+                        ("g", "family"),
+                        ("v", "memory"),
                         ("t", "tree"),
-                        ("v", "memory"),
-                        ("d", "diagrams"),
+                        ("c m p", "sort"),
                     ],
-                    Tab::Graph => &[
-                        ("?", "help"),
-                        ("q", "quit"),
-                        ("enter", "details"),
+                    Page::Graph { .. } => &[
+                        ("←→", "parent, child"),
+                        ("↑↓", "sibling"),
                         ("k", "end"),
-                        ("n", "priority"),
-                        ("s", "signal"),
                         ("v", "memory"),
                     ],
-                    Tab::Map => &[("?", "help"), ("q", "quit"), ("enter", "open")],
-                    Tab::Performance => &[("?", "help"), ("q", "quit"), ("+ -", "speed")],
-                    Tab::System => &[
-                        ("?", "help"),
-                        ("q", "quit"),
-                        ("↑↓←→", "select"),
-                        ("enter", "dig in"),
-                        ("esc", "back"),
-                        ("e", "explain"),
-                    ],
+                    Page::Map { .. } => &[("←↑↓→", "select"), ("m", "memory"), ("c", "cpu")],
+                    Page::Performance => &[("+ -", "speed")],
+                    Page::System(frame) if frame.level == Level::Overview => {
+                        &[("←↑↓→", "select"), ("e", "explain")]
+                    }
+                    Page::System(_) => &[("↑↓", "select"), ("e", "explain")],
                 };
-                for (key, action) in keys {
+                for (key, action) in [("?", "help"), ("q", "quit")].iter().chain(keys) {
                     line.push(span(ui::TEXT, " "));
                     line.push(span("1;38;5;255;48;5;238", format!(" {key} ")));
                     line.push(span(ui::MUTED, format!(" {action}")));
                 }
-                let seconds = INTERVALS[self.interval] as f64 / 1000.0;
-                line.push(span(ui::FAINT, format!("   every {seconds} s")));
             }
         }
         ui::fit(&line, columns)
     }
 
-    fn draw_processes(&mut self, columns: usize, rows: usize) -> Screen {
+    fn draw_list(&mut self, mut list: ListPage, columns: usize, rows: usize) -> Screen {
         let all = &self.sampler.processes;
         let mut processes = all.clone();
         crate::select(&mut processes, self.options.all);
-        filter(&mut processes, &self.users, &self.search, self.options.tree);
+        filter(&mut processes, &self.users, &list.search, self.options.tree);
         crate::sort(&mut processes, self.options.sort());
         let view = display::list(&processes, &self.users, self.options.tree, Some(columns));
-        let selected = self.cursor.locate(&view.pids);
+        let selected = list.cursor.locate(&view.pids);
         // The footer takes one line besides the head of the list.
         let fixed = view.head.len() + 1;
 
         // The detail panel takes the place of the dashboard.
-        let subject = self
+        let subject = list
             .cursor
             .pid
-            .filter(|_| self.detail_open)
+            .filter(|_| list.detail)
             .and_then(|pid| self.find(pid));
         let mut lines = match subject {
             Some(p) => {
@@ -451,7 +635,7 @@ impl App {
                     detail::render(&subject, all, columns, true)
                 }
             }
-            None if self.detail_open => ui::panel(
+            None if list.detail => ui::panel(
                 "Details",
                 &[vec![span(ui::WARN, "This process has exited.")]],
                 columns,
@@ -473,20 +657,17 @@ impl App {
         };
 
         let space = rows.saturating_sub(lines.len() + fixed);
-        let visible = window(view.body.len(), space, selected, &mut self.scroll);
-        let mut range = format!(
+        let visible = window(view.body.len(), space, selected, &mut list.scroll);
+        let range = format!(
             "rows {}-{} of {}",
             (visible.start + 1).min(view.body.len()),
             visible.end,
             view.body.len()
         );
-        if !self.search.is_empty() {
-            range = format!("search \"{}\" · {range}", self.search);
-        }
 
         let mut clicks = Vec::new();
         // In a very short terminal the panel gets the whole screen.
-        if space > 0 || !self.detail_open {
+        if space > 0 || !list.detail {
             let top = lines.len();
             // Clicking a column title sorts by that column.
             if let Some(header) = view.head.last() {
@@ -524,20 +705,29 @@ impl App {
             }
             lines.push(display::footer(&processes, Some(range), view.width));
         }
-        self.page = space.max(1);
+        self.page_rows = space.max(1);
         self.listed = view.pids;
+        *self.nav.page_mut() = Page::List(list);
         Screen { lines, clicks }
     }
 
-    fn draw_graph(&mut self, columns: usize, rows: usize) -> Screen {
+    fn draw_graph(
+        &mut self,
+        focus: Option<u32>,
+        parent: Option<u32>,
+        columns: usize,
+        rows: usize,
+    ) -> Screen {
         // Go to the parent if the focused process has exited.
-        let alive = self.focus.filter(|&pid| self.find(pid).is_some());
-        let focus = alive
-            .or(self.focus_parent.filter(|&pid| self.find(pid).is_some()))
+        let alive = |pid: Option<u32>| pid.filter(|&pid| self.find(pid).is_some());
+        let focus = alive(focus)
+            .or_else(|| alive(parent))
             .or_else(|| self.sampler.processes.iter().map(|p| p.pid).min())
             .unwrap_or(1);
-        self.focus = Some(focus);
-        self.focus_parent = self.find(focus).map(|p| p.ppid);
+        *self.nav.page_mut() = Page::Graph {
+            focus: Some(focus),
+            parent: self.find(focus).map(|p| p.ppid),
+        };
 
         let drawing = graph::render(
             &self.sampler.processes,
@@ -557,32 +747,36 @@ impl App {
         }
     }
 
-    fn draw_map(&mut self, columns: usize, rows: usize) -> Screen {
+    fn draw_map(&mut self, tile: Option<String>, columns: usize, rows: usize) -> Screen {
         // The selection stays with its program while sizes change.
-        let selected = self.items.get(self.tile).map(|item| item.name.clone());
-        self.items = treemap::programs(&self.sampler.processes, self.measure);
-        self.tile = selected
-            .and_then(|name| self.items.iter().position(|i| i.name == name))
+        self.programs = treemap::programs(&self.sampler.processes, self.measure);
+        let mut selected = tile
+            .and_then(|name| self.programs.iter().position(|i| i.name == name))
             .unwrap_or(0);
-        let drawing = treemap::render(&self.items, self.tile, self.measure, columns, rows);
+        let mut drawing = treemap::render(&self.programs, selected, self.measure, columns, rows);
+        if !drawing.tiles.iter().any(|(i, _)| *i == selected) {
+            // Its tile became too small to show.
+            selected = 0;
+            drawing = treemap::render(&self.programs, selected, self.measure, columns, rows);
+        }
+        *self.nav.page_mut() = Page::Map {
+            tile: self.programs.get(selected).map(|i| i.name.clone()),
+        };
         let clicks = drawing
             .tiles
             .iter()
-            .map(|&(i, area)| (area, Action::Tile(self.items[i].name.clone())))
+            .map(|&(i, area)| (area, Action::Tile(self.programs[i].name.clone())))
             .collect();
         self.tiles = drawing.tiles;
-        if !self.tiles.iter().any(|(i, _)| *i == self.tile) {
-            self.tile = 0;
-        }
         Screen {
             lines: drawing.lines,
             clicks,
         }
     }
 
-    fn draw_system(&mut self, columns: usize, rows: usize) -> Screen {
+    fn draw_system(&mut self, mut frame: explore::Frame, columns: usize, rows: usize) -> Screen {
         let sampler = &self.sampler;
-        let drawing = self.explorer.render(explore::Context {
+        let (drawing, items) = frame.render(explore::Context {
             processes: &sampler.processes,
             history: &sampler.history,
             snapshot: &sampler.snapshot,
@@ -595,6 +789,8 @@ impl App {
             rows,
             tick: (self.started.elapsed().as_millis() / FRAME.as_millis()) as usize,
         });
+        self.items = items;
+        *self.nav.page_mut() = Page::System(frame);
         Screen {
             lines: drawing.lines,
             clicks: drawing
@@ -605,35 +801,28 @@ impl App {
         }
     }
 
-    /// Leaves the system map for another view.
-    fn leave_system(&mut self, goto: Option<explore::Goto>) {
-        match goto {
-            Some(explore::Goto::Performance) => self.tab = Tab::Performance,
-            Some(explore::Goto::Details(pid)) => self.open_details(pid),
-            _ => {}
-        }
-    }
-
     // Input.
 
     /// The process that actions apply to.
     fn target(&mut self) -> Option<Target> {
-        let pid = match self.tab {
-            Tab::Processes => {
-                // With the panel open, act on the process it shows. Otherwise
-                // on the highlighted line, and keep the selection on it.
-                let shown = self
+        let pid = match self.nav.page().clone() {
+            // With the panel open, act on the process it shows. Otherwise on
+            // the highlighted line, and keep the selection on it.
+            Page::List(mut list) => {
+                let shown = list
                     .cursor
                     .pid
-                    .filter(|&pid| self.detail_open && self.find(pid).is_some());
+                    .filter(|&pid| list.detail && self.find(pid).is_some());
                 if shown.is_none() {
-                    self.cursor.move_to(self.cursor.row, &self.listed);
+                    list.cursor.move_to(list.cursor.row, &self.listed);
                 }
-                self.cursor.pid
+                let pid = list.cursor.pid;
+                *self.nav.page_mut() = Page::List(list);
+                pid
             }
-            Tab::Graph => self.focus,
-            Tab::System => self.explorer.selected_pid(),
-            Tab::Map | Tab::Performance => None,
+            Page::Graph { focus, .. } => focus,
+            Page::System(frame) => frame.selected_pid(&self.items),
+            Page::Map { .. } | Page::Performance => None,
         }?;
         self.find(pid).map(|p| Target {
             pid,
@@ -671,67 +860,58 @@ impl App {
         });
     }
 
-    /// Switches views, keeping the same process selected.
-    fn show(&mut self, tab: Tab) {
-        if tab == Tab::Graph && self.tab == Tab::Processes {
-            self.focus = self.cursor.pid.or(self.focus);
-        }
-        self.tab = tab;
-    }
-
-    /// Selects a process in the list and opens its details.
-    fn open_details(&mut self, pid: u32) {
-        self.tab = Tab::Processes;
-        self.options.all = true;
-        self.search.clear();
-        self.cursor.pid = Some(pid);
-        self.detail_open = true;
-    }
-
-    /// Lists the processes of one program from the treemap.
-    fn open_program(&mut self, name: &str) {
-        if name == treemap::OTHERS {
-            return;
-        }
-        self.tab = Tab::Processes;
-        self.options.all = true;
-        self.options.sort = Some(match self.measure {
-            Measure::Memory => Sort::Memory,
-            Measure::Cpu => Sort::Cpu,
-        });
-        self.search = name.to_string();
-        self.cursor = Cursor::default();
-        self.detail_open = false;
-    }
-
+    /// Returns `false` to quit.
     fn click(&mut self, action: Action) -> bool {
         match action {
             Action::Press(key) => return self.key(key),
-            Action::Show(tab) => self.show(tab),
-            // A second click on the selection opens it.
-            Action::Select(pid) if self.cursor.pid == Some(pid) => {
-                self.detail_open = !self.detail_open;
+            Action::Tab(tab) => self.switch(tab),
+            Action::Back(depth) => {
+                self.nav.back_to(depth);
+                self.items.clear();
             }
-            Action::Select(pid) => self.cursor.pid = Some(pid),
-            Action::Focus(pid) if self.focus == Some(pid) => self.open_details(pid),
-            Action::Focus(pid) => self.focus = Some(pid),
-            Action::Tile(name) => match self.items.iter().position(|i| i.name == name) {
-                Some(i) if i == self.tile => self.open_program(&name),
-                Some(i) => self.tile = i,
-                None => {}
-            },
-            Action::SortBy(sort) => self.options.sort = Some(sort),
+            // A click selects; a click on the selection opens it.
+            Action::Select(pid) => {
+                if let Page::List(list) = self.nav.page_mut() {
+                    if self.listed.get(list.cursor.row) == Some(&pid) {
+                        self.enter();
+                    } else {
+                        list.cursor.pid = Some(pid);
+                    }
+                }
+            }
+            Action::Focus(pid) => {
+                if let Page::Graph { focus, .. } = self.nav.page_mut() {
+                    if *focus == Some(pid) {
+                        self.enter();
+                    } else {
+                        *focus = Some(pid);
+                    }
+                }
+            }
+            Action::Tile(name) => {
+                if let Page::Map { tile } = self.nav.page_mut() {
+                    if tile.as_deref() == Some(&name) {
+                        self.enter();
+                    } else {
+                        *tile = Some(name);
+                    }
+                }
+            }
             Action::Explore(click) => {
-                let goto = self.explorer.click(click);
-                self.leave_system(goto);
+                if let Page::System(frame) = self.nav.page_mut() {
+                    if frame.click(&self.items, click) {
+                        self.enter();
+                    }
+                }
             }
+            Action::SortBy(sort) => self.options.sort = Some(sort),
         }
         true
     }
 
-    fn move_by(&mut self, delta: isize) {
-        let row = self.cursor.row.saturating_add_signed(delta);
-        self.cursor.move_to(row, &self.listed);
+    fn switch(&mut self, tab: usize) {
+        self.nav.switch(tab);
+        self.items.clear();
     }
 
     /// Handles a key press. Returns `false` to quit.
@@ -765,36 +945,30 @@ impl App {
             return true;
         }
         if self.searching {
-            match key {
-                Key::Char(c) => self.search.push(c),
-                Key::Backspace => {
-                    self.search.pop();
-                }
-                Key::Enter => self.searching = false,
-                Key::Escape => {
-                    self.search.clear();
-                    self.searching = false;
-                }
-                Key::Up => self.move_by(-1),
-                Key::Down => self.move_by(1),
-                _ => {}
-            }
-            // Show the best matches from the top.
-            if matches!(key, Key::Char(_) | Key::Backspace) {
-                self.cursor = Cursor::default();
-            }
+            self.search_key(key);
             return true;
         }
 
-        // Keys that work in every view.
+        // Going back and going in work the same everywhere. The arrows left and
+        // right do so too, except in pictures where they move around.
+        let (list_like, sideways_free) = match self.nav.page() {
+            Page::List(_) => (true, true),
+            Page::System(frame) => {
+                let below = frame.level != Level::Overview;
+                (below, below)
+            }
+            Page::Performance => (false, true),
+            Page::Graph { .. } | Page::Map { .. } => (false, false),
+        };
         match key {
+            Key::Escape | Key::Backspace => self.back(),
+            Key::Left if sideways_free => self.back(),
+            Key::Enter => self.enter(),
+            Key::Right if list_like => self.enter(),
             Key::Char('q') => return false,
             Key::Char('?') => self.dialog = Some(Dialog::Help),
-            Key::Char(digit @ '1'..='5') => self.show(TABS[digit as usize - '1' as usize].0),
-            Key::Tab => {
-                let at = TABS.iter().position(|(tab, _)| *tab == self.tab);
-                self.show(TABS[(at.unwrap_or(0) + 1) % TABS.len()].0);
-            }
+            Key::Char(digit @ '1'..='5') => self.switch(digit as usize - '1' as usize),
+            Key::Tab => self.switch((self.nav.tab() + 1) % TABS.len()),
             Key::Char(' ') => self.paused = !self.paused,
             Key::Char('+') => self.interval = self.interval.saturating_sub(1),
             Key::Char('-') => self.interval = (self.interval + 1).min(INTERVALS.len() - 1),
@@ -813,10 +987,19 @@ impl App {
                 };
                 self.open_signal(Some(signal));
             }
-            Key::Char('v') if self.tab != Tab::System => {
+            Key::Char('g') if !matches!(self.nav.page(), Page::Graph { .. }) => {
                 if let Some(target) = self.target() {
-                    self.explorer.open(explore::Level::Space(target.pid));
-                    self.tab = Tab::System;
+                    self.nav.push(Page::Graph {
+                        focus: Some(target.pid),
+                        parent: None,
+                    });
+                }
+            }
+            Key::Char('v') => {
+                let there = matches!(self.nav.page(), Page::System(f) if matches!(f.level, Level::Space(_)));
+                if let Some(target) = self.target().filter(|_| !there) {
+                    self.nav.push(Self::space_of(target.pid));
+                    self.items.clear();
                 }
             }
             Key::Char('n') => {
@@ -825,93 +1008,124 @@ impl App {
                     self.dialog = Some(Dialog::Priority { target, nice });
                 }
             }
-            key => match self.tab {
-                Tab::Processes => self.processes_key(key),
-                Tab::Graph => self.graph_key(key),
-                Tab::Map => self.map_key(key),
-                Tab::System => {
-                    let goto = self.explorer.key(key);
-                    self.leave_system(goto);
-                }
-                Tab::Performance => {}
-            },
+            key => self.page_key(key),
         }
         true
     }
 
-    fn processes_key(&mut self, key: Key) {
-        let page = self.page as isize;
-        match key {
-            Key::Char('/') => self.searching = true,
-            Key::Enter => {
-                self.detail_open = !self.detail_open && !self.listed.is_empty();
-                if self.detail_open {
-                    self.cursor.move_to(self.cursor.row, &self.listed);
-                }
-            }
-            // Escape closes the panel first, then clears the search.
-            Key::Escape | Key::Backspace if self.detail_open => self.detail_open = false,
-            Key::Escape => self.search.clear(),
-            Key::Char('c') => self.options.sort = Some(Sort::Cpu),
-            Key::Char('m') => self.options.sort = Some(Sort::Memory),
-            Key::Char('p') => self.options.sort = Some(Sort::Pid),
-            Key::Char('t') => self.options.tree = !self.options.tree,
-            Key::Char('a') => self.options.all = !self.options.all,
-            Key::Char('d') => self.options.compact = !self.options.compact,
-            Key::Up => self.move_by(-1),
-            Key::Down => self.move_by(1),
-            Key::ScrollUp => self.move_by(-3),
-            Key::ScrollDown => self.move_by(3),
-            Key::PageUp => self.move_by(-page),
-            Key::PageDown => self.move_by(page),
-            Key::Home => {
-                self.cursor = Cursor::default();
-                // With the panel open it must still name a process.
-                if self.detail_open {
-                    self.cursor.move_to(0, &self.listed);
-                }
-            }
-            Key::End => self.cursor.move_to(usize::MAX, &self.listed),
-            _ => {}
-        }
-    }
-
-    fn graph_key(&mut self, key: Key) {
-        let Some(focus) = self.focus else {
+    fn search_key(&mut self, key: Key) {
+        let Page::List(list) = self.nav.page_mut() else {
+            self.searching = false;
             return;
         };
-        let step = match key {
-            Key::Left => graph::Step::Parent,
-            Key::Right => graph::Step::Child,
-            Key::Up | Key::ScrollUp => graph::Step::Previous,
-            Key::Down | Key::ScrollDown => graph::Step::Next,
-            Key::Enter => return self.open_details(focus),
-            _ => return,
-        };
-        if let Some(next) = graph::step(&self.sampler.processes, focus, step) {
-            self.focus = Some(next);
-            // Returning to the list selects the same process.
-            self.cursor.pid = Some(next);
+        match key {
+            Key::Char(c) => list.search.push(c),
+            Key::Backspace => {
+                list.search.pop();
+            }
+            Key::Enter => self.searching = false,
+            Key::Escape => {
+                list.search.clear();
+                self.searching = false;
+            }
+            Key::Up => list
+                .cursor
+                .move_to(list.cursor.row.saturating_sub(1), &self.listed),
+            Key::Down => list.cursor.move_to(list.cursor.row + 1, &self.listed),
+            _ => {}
+        }
+        // Show the best matches from the top.
+        if matches!(key, Key::Char(_) | Key::Backspace) {
+            list.cursor = Cursor::default();
         }
     }
 
-    fn map_key(&mut self, key: Key) {
-        let direction = match key {
-            Key::Left => (-1.0, 0.0),
-            Key::Right => (1.0, 0.0),
-            Key::Up => (0.0, -1.0),
-            Key::Down => (0.0, 1.0),
-            Key::Char('m') => return self.measure = Measure::Memory,
-            Key::Char('c') => return self.measure = Measure::Cpu,
-            Key::Enter => {
-                if let Some(name) = self.items.get(self.tile).map(|i| i.name.clone()) {
-                    self.open_program(&name);
+    /// Keys that only mean something on one kind of page.
+    fn page_key(&mut self, key: Key) {
+        match self.nav.page_mut() {
+            Page::List(list) => {
+                let row = list.cursor.row;
+                let page = self.page_rows;
+                let to = match key {
+                    Key::Char('/') if !list.detail => {
+                        self.searching = true;
+                        None
+                    }
+                    Key::Char('c') => {
+                        self.options.sort = Some(Sort::Cpu);
+                        None
+                    }
+                    Key::Char('m') => {
+                        self.options.sort = Some(Sort::Memory);
+                        None
+                    }
+                    Key::Char('p') => {
+                        self.options.sort = Some(Sort::Pid);
+                        None
+                    }
+                    Key::Char('t') => {
+                        self.options.tree = !self.options.tree;
+                        None
+                    }
+                    Key::Char('a') => {
+                        self.options.all = !self.options.all;
+                        None
+                    }
+                    Key::Char('d') => {
+                        self.options.compact = !self.options.compact;
+                        None
+                    }
+                    Key::Up => Some(row.saturating_sub(1)),
+                    Key::Down => Some(row + 1),
+                    Key::ScrollUp => Some(row.saturating_sub(3)),
+                    Key::ScrollDown => Some(row + 3),
+                    Key::PageUp => Some(row.saturating_sub(page)),
+                    Key::PageDown => Some(row + page),
+                    Key::End => Some(usize::MAX),
+                    Key::Home => {
+                        list.cursor = Cursor::default();
+                        // With the panel open it must still name a process.
+                        list.detail.then_some(0)
+                    }
+                    _ => None,
+                };
+                if let Some(row) = to {
+                    list.cursor.move_to(row, &self.listed);
                 }
-                return;
             }
-            _ => return,
-        };
-        self.tile = treemap::neighbour(&self.tiles, self.tile, direction);
+            Page::Graph { focus, .. } => {
+                let step = match key {
+                    Key::Left => graph::Step::Parent,
+                    Key::Right => graph::Step::Child,
+                    Key::Up | Key::ScrollUp => graph::Step::Previous,
+                    Key::Down | Key::ScrollDown => graph::Step::Next,
+                    _ => return,
+                };
+                if let Some(at) = *focus {
+                    let next = graph::step(&self.sampler.processes, at, step);
+                    *focus = next.or(*focus);
+                }
+            }
+            Page::Map { tile } => {
+                let direction = match key {
+                    Key::Left => (-1.0, 0.0),
+                    Key::Right => (1.0, 0.0),
+                    Key::Up => (0.0, -1.0),
+                    Key::Down => (0.0, 1.0),
+                    Key::Char('m') => return self.measure = Measure::Memory,
+                    Key::Char('c') => return self.measure = Measure::Cpu,
+                    _ => return,
+                };
+                let at = self
+                    .programs
+                    .iter()
+                    .position(|i| Some(&i.name) == tile.as_ref());
+                let to = treemap::neighbour(&self.tiles, at.unwrap_or(0), direction);
+                *tile = self.programs.get(to).map(|i| i.name.clone());
+            }
+            Page::System(frame) => frame.key(&self.items, key),
+            Page::Performance => {}
+        }
     }
 }
 
@@ -949,7 +1163,7 @@ pub fn run(options: Options) -> io::Result<()> {
 
         // Wait for input, the next refresh or a new window size.
         let drawn = Instant::now();
-        let animated = app.tab == Tab::System && app.explorer.animates() && !app.paused;
+        let animated = app.animates() && !app.paused;
         let keys = loop {
             let mut bytes = [0; 1024];
             let read = input.read(&mut bytes)?;
@@ -1003,16 +1217,6 @@ mod tests {
     }
 
     #[test]
-    fn cursor_stays_with_its_process() {
-        let mut cursor = Cursor::default();
-        assert_eq!(cursor.locate(&[5, 6, 7]), 0);
-        cursor.move_to(1, &[5, 6, 7]);
-        assert_eq!(cursor.locate(&[6, 7, 5]), 0);
-        // Process 6 exits: the cursor stays on the same line.
-        assert_eq!(cursor.locate(&[7, 5]), 0);
-    }
-
-    #[test]
     fn search_keeps_parents_in_a_tree() {
         let list = vec![process(1, 0), process(2, 1), process(3, 2), process(4, 1)];
         let pids = |tree| {
@@ -1029,5 +1233,91 @@ mod tests {
         let base = vec![span(ui::TEXT, "abcdefghij")];
         let line = overlay(&base, &vec![span(ui::TEXT, "XY")], 3, 10);
         assert_eq!(ui::paint(&line, false), "abcXYfghij");
+    }
+
+    /// Presses keys as a user would and returns the path bar afterwards. Only
+    /// navigation keys are used here, on the real processes of this machine.
+    fn press(app: &mut App, keys: &[Key]) -> String {
+        for &key in keys {
+            assert!(app.key(key));
+            app.draw(120, 36);
+        }
+        ui::paint(&app.draw(120, 36).lines[1], false)
+    }
+
+    fn app() -> App {
+        let options = Options {
+            all: true,
+            sort: None,
+            tree: false,
+            live: true,
+            no_mouse: true,
+            compact: false,
+            color: false,
+            help: false,
+        };
+        let mut app = App::new(options, Sampler::new().unwrap());
+        app.draw(120, 36);
+        app
+    }
+
+    #[test]
+    fn digging_down_and_back_keeps_the_path() {
+        let mut app = app();
+        let top = press(&mut app, &[Key::Char('5')]);
+        assert!(top.starts_with(" System "), "{top}");
+        assert!(top.contains("⏎ where the RAM goes"), "{top}");
+
+        let memory = press(&mut app, &[Key::Enter]);
+        assert!(memory.contains("‹ esc  System › Memory "), "{memory}");
+        let program = press(&mut app, &[Key::Right]);
+        assert!(program.contains("System › Memory › "), "{program}");
+        assert_eq!(app.nav.trail().len(), 3);
+
+        assert!(press(&mut app, &[Key::Left]).contains("System › Memory "));
+        assert!(press(&mut app, &[Key::Escape]).starts_with(" System "));
+        // There is nothing above the top.
+        assert!(press(&mut app, &[Key::Escape]).starts_with(" System "));
+    }
+
+    #[test]
+    fn details_lead_to_memory_and_back() {
+        let mut app = app();
+        let details = press(&mut app, &[Key::Down, Key::Enter]);
+        assert!(details.contains("Processes › "), "{details}");
+        assert!(details.contains("⏎ memory of "), "{details}");
+        let memory = press(&mut app, &[Key::Enter]);
+        assert!(memory.contains("› its memory"), "{memory}");
+        assert!(memory.contains("deepest level"), "{memory}");
+        // Still in the first tab, although this is a page of the system map.
+        assert_eq!(app.nav.tab(), 0);
+        press(&mut app, &[Key::Escape, Key::Escape]);
+        assert_eq!(app.nav.trail().len(), 1);
+    }
+
+    #[test]
+    fn tabs_remember_their_place() {
+        let mut app = app();
+        press(&mut app, &[Key::Char('5'), Key::Enter]);
+        let map = press(&mut app, &[Key::Char('3'), Key::Enter]);
+        assert!(map.contains("Memory map › "), "{map}");
+        assert!(press(&mut app, &[Key::Char('5')]).contains("System › Memory "));
+        // The same number again goes to the top of the tab.
+        assert!(press(&mut app, &[Key::Char('5')]).starts_with(" System "));
+        assert!(press(&mut app, &[Key::Char('3')]).contains("Memory map › "));
+    }
+
+    #[test]
+    fn the_path_fits_narrow_windows() {
+        let mut app = app();
+        press(
+            &mut app,
+            &[Key::Char('5'), Key::Enter, Key::Right, Key::Right],
+        );
+        for columns in [72, 80, 200] {
+            let screen = app.draw(columns, 24);
+            assert_eq!(ui::width(&screen.lines[1]), columns);
+            assert_eq!(screen.lines.len(), 24);
+        }
     }
 }

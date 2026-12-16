@@ -38,11 +38,28 @@ A small prototype of a modern `ps`, written in Rust. Linux only, no external cra
 
 It starts with all processes. Press `?` inside for this list:
 
+### Getting around
+
+The same rules apply everywhere:
+
+- **Enter** (or →) goes into what is selected. The right end of the second line
+  says where that leads, for example `⏎ memory of firefox 4211`.
+- **Esc** (or ←, Backspace, right click) goes back the way you came. The same
+  line shows that way: `‹ esc  Processes › firefox 4211 › its memory`.
+- **Digging in never changes the tab.** Each tab has its own path and keeps it
+  while you look at another one; a `›` after its name marks that you are further
+  down. Press the tab's number again to return to its top.
+
+In the graph and the memory map, and on the top level of the system map, the
+four arrows move around the picture instead.
+
 | Key                  | Action                                  |
 |----------------------|-----------------------------------------|
-| `1`-`5`, Tab         | switch view                             |
+| Enter, →             | go into what is selected                |
+| Esc, ←               | go back                                 |
+| `1`-`5`, Tab         | switch tabs; same number again: its top |
 | arrows, PgUp/Dn      | move around                             |
-| Enter, Esc           | details or dig deeper, and back         |
+| `g`                  | family graph of the selected process    |
 | `v`                  | address space of the selected process   |
 | `e`                  | explain the selection (System view)     |
 | `/`                  | search by name, command, user or PID    |
@@ -55,10 +72,11 @@ It starts with all processes. Press `?` inside for this list:
 | `a`                  | all processes or this terminal          |
 | `d`                  | show or hide the diagrams               |
 | space, `+`, `-`      | pause, refresh faster or slower         |
+| `?`                  | this list                               |
 | `q`, Ctrl+C          | quit                                    |
 
-The mouse works on tabs, rows, column titles, graph boxes, tiles and buttons;
-the wheel moves through the list. While it is captured, hold Shift to select
+A click selects and a second click goes in. Tabs, the path, column titles and
+buttons react to one click, and the wheel moves through lists. While it is captured, hold Shift to select
 text, or start with `--no-mouse`.
 
 Every signal asks for confirmation and only `y` sends it. Before acting, neops
@@ -70,7 +88,7 @@ single key presses.
 The top level shows the busiest programs, the four parts of the kernel
 (scheduler, memory, files, network) and the hardware below them. Dots on the
 lines move faster the more is going on. The findings list names problems in
-plain words; Enter on a finding goes to its cause.
+plain words; Enter on a finding goes to its cause, and Esc comes back.
 
 Memory can be dug into level by level: all of RAM split by use, the processes
 of a program with their real share of shared memory (PSS), and the address
@@ -117,6 +135,7 @@ frame or totals.
 - `src/live/`: the task manager and its views
 - `src/actions.rs`: signals and priorities
 - `src/live/explore/`: the levels of the system map
+- `src/live/nav.rs`: the paths through the tabs
 - `src/memory.rs`: physical memory and address spaces
 - `src/canvas.rs`: free-form drawing for the graph and treemap
 - `src/main.rs`: options, selection and sorting
