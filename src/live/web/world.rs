@@ -57,6 +57,8 @@ pub struct Node {
     pub slot: Option<usize>,
     /// Has been big enough to be drawn as more than a speck.
     pub featured: bool,
+    /// Was put somewhere by hand and stays there.
+    pub pinned: bool,
     pub ended: Option<f64>,
     /// CPU time not yet shown as a dot.
     owed: f64,

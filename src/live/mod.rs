@@ -59,7 +59,6 @@ enum Action {
     Focus(u32),
     Tile(String),
     Explore(explore::Click),
-    Node(web::Key),
     SortBy(Sort),
     /// Act like this key was pressed.
     Press(Key),
@@ -653,12 +652,13 @@ impl App {
                     Page::Performance => &[("+ -", "speed")],
                     Page::Web => &[
                         ("←↑↓→", "select"),
+                        ("+ -", "zoom"),
+                        ("⇧←↑↓→", "pan"),
+                        ("0", "fit"),
+                        ("o", "center"),
+                        ("p u", "pin"),
                         ("space", "freeze"),
-                        ("f", "files"),
-                        ("w", "network"),
-                        ("c", "cpu"),
-                        ("i", "idle"),
-                        ("l", "all links"),
+                        ("f w c i l", "layers"),
                     ],
                     Page::System(frame) if frame.level == Level::Overview => {
                         &[("←↑↓→", "select"), ("e", "explain")]
@@ -893,7 +893,7 @@ impl App {
             lines,
             clicks: clicks
                 .into_iter()
-                .map(|(area, key)| (area, Action::Node(key)))
+                .map(|(area, key)| (area, Action::Press(Key::Char(key))))
                 .collect(),
         }
     }
@@ -1015,11 +1015,6 @@ impl App {
                 }
             }
             Action::SortBy(sort) => self.options.sort = Some(sort),
-            Action::Node(node) => {
-                if self.web.as_mut().is_some_and(|web| web.click(node)) {
-                    self.enter();
-                }
-            }
         }
         true
     }
@@ -1029,10 +1024,39 @@ impl App {
         self.items.clear();
     }
 
+    /// The mouse on a part of the screen that is not a button.
+    fn mouse(&mut self, event: Key) {
+        if !matches!(self.nav.page(), Page::Web) {
+            return;
+        }
+        let Some(web) = &mut self.web else {
+            return;
+        };
+        let below = |row: usize| row.saturating_sub(HEADER_ROWS);
+        match event {
+            Key::Click { column, row } if row >= HEADER_ROWS => web.press(column, below(row)),
+            Key::Drag { column, row } => web.drag(column, below(row)),
+            Key::Pointer { column, row } => web.point(column, below(row)),
+            // A second click on a node opens it.
+            Key::Release { .. } if web.release() => self.enter(),
+            _ => {}
+        }
+    }
+
     /// Handles a key press. Returns `false` to quit.
     fn key(&mut self, key: Key) -> bool {
         if key == Key::CtrlC {
             return false;
+        }
+        // Only the web follows the mouse while the button is held.
+        if matches!(
+            key,
+            Key::Drag { .. } | Key::Release { .. } | Key::Pointer { .. }
+        ) {
+            if self.dialog.is_none() {
+                self.mouse(key);
+            }
+            return true;
         }
         if let Some(dialog) = &mut self.dialog {
             match dialog.handle(key) {
@@ -1061,6 +1085,12 @@ impl App {
         }
         if self.searching {
             self.search_key(key);
+            return true;
+        }
+
+        // In the web these zoom instead of changing the speed.
+        if matches!(self.nav.page(), Page::Web) && matches!(key, Key::Char('+' | '-')) {
+            self.page_key(key);
             return true;
         }
 
@@ -1332,12 +1362,22 @@ pub fn run(options: Options) -> io::Result<()> {
 
         for key in keys {
             let go_on = match key {
-                Key::Click { column, row } => screen
-                    .clicks
-                    .iter()
-                    .rev()
-                    .find(|(area, _)| area.contains(column, row))
-                    .is_none_or(|(_, action)| app.click(action.clone())),
+                Key::Click { column, row } => {
+                    let button = screen
+                        .clicks
+                        .iter()
+                        .rev()
+                        .find(|(area, _)| area.contains(column, row));
+                    match button {
+                        Some((_, action)) => app.click(action.clone()),
+                        None => {
+                            if app.dialog.is_none() {
+                                app.mouse(key);
+                            }
+                            true
+                        }
+                    }
+                }
                 key => app.key(key),
             };
             if !go_on {
@@ -1480,6 +1520,50 @@ mod tests {
         // Another tab stops the watching.
         press(&mut app, &[Key::Char('1')]);
         assert!(app.web.is_none());
+    }
+
+    #[test]
+    fn the_web_can_be_zoomed_and_rearranged() {
+        let screen = |app: &mut App, keys: &[Key]| {
+            press(app, keys);
+            // The picture glides to where it was sent.
+            std::thread::sleep(Duration::from_millis(150));
+            let lines = app.draw(120, 36).lines;
+            lines
+                .iter()
+                .map(|l| ui::paint(l, false) + "\n")
+                .collect::<String>()
+        };
+        let title = |screen: &str| {
+            let line = screen.lines().find(|l| l.starts_with("──")).unwrap();
+            line.to_string()
+        };
+        let mut app = app();
+        press(&mut app, &[Key::Char('6')]);
+        std::thread::sleep(Duration::from_millis(1500));
+        let whole = screen(&mut app, &[]);
+        assert!(whole.contains("1.0× ") && !whole.contains('╭'), "{whole}");
+        // Zoomed in, a small overview shows where one is.
+        let zoomed = screen(&mut app, &[Key::Char('+'), Key::Char('+')]);
+        assert!(zoomed.contains('╭'), "{zoomed}");
+        let fitted = screen(&mut app, &[Key::Char('0')]);
+        assert!(!fitted.contains('╭'), "{fitted}");
+
+        let selected = screen(&mut app, &[Key::Right, Key::Char('p')]);
+        assert!(title(&selected).contains("pinned"), "{selected}");
+        let released = screen(&mut app, &[Key::Char('u')]);
+        assert!(!title(&released).contains("pinned"), "{released}");
+
+        // Dragging never opens anything.
+        let depth = app.nav.trail().len();
+        for event in [
+            Key::Click { column: 2, row: 6 },
+            Key::Drag { column: 30, row: 9 },
+            Key::Release { column: 30, row: 9 },
+        ] {
+            app.mouse(event);
+        }
+        assert_eq!(app.nav.trail().len(), depth);
     }
 
     #[test]

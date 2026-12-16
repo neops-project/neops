@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::braille::Dots;
+use super::camera::Camera;
 use super::events::signal_name;
 use super::world::{Flow, Key, World};
 use crate::canvas::Rect;
@@ -33,7 +34,8 @@ pub fn flow_style(flow: Flow) -> &'static str {
 }
 
 /// The programs, files and computers that there is room to show.
-pub fn visible(world: &World, selected: Option<&Key>, room: usize) -> BTreeSet<Key> {
+/// With `quiet`, also the programs that are doing nothing.
+pub fn visible(world: &World, selected: Option<&Key>, room: usize, quiet: bool) -> BTreeSet<Key> {
     let layers = world.layers;
     let busy: BTreeSet<&Key> = world
         .particles
@@ -54,7 +56,7 @@ pub fn visible(world: &World, selected: Option<&Key>, room: usize) -> BTreeSet<K
     };
     let active = |key: &Key| {
         let node = &world.nodes[key];
-        layers.idle || node.cpu >= 0.5 || node.heat > 0.05 || Some(key) == selected
+        layers.idle || quiet || node.cpu >= 0.5 || node.heat > 0.05 || Some(key) == selected
     };
 
     let mut shown: BTreeSet<Key> = best(&|k| matches!(k, Key::Program(_)) && active(k), room)
@@ -173,11 +175,18 @@ fn from_middle(slot: usize, places: usize) -> usize {
     }
 }
 
-/// Moves every node a step towards where it belongs.
-pub fn arrange(world: &mut World, shown: &BTreeSet<Key>, width: f64, height: f64) {
+/// Moves every node a step towards where it belongs. The programs in `base`,
+/// which are those shown when zoomed out, get more room than the rest.
+pub fn arrange(
+    world: &mut World,
+    shown: &BTreeSet<Key>,
+    base: &BTreeSet<Key>,
+    width: f64,
+    height: f64,
+) {
     let cores = world.cores.len().max(1);
     let ring = width.min(height) * 0.11;
-    for key in shown {
+    for key in base {
         if let Some(node) = world.nodes.get_mut(key) {
             node.featured = true;
         }
@@ -212,6 +221,9 @@ pub fn arrange(world: &mut World, shown: &BTreeSet<Key>, width: f64, height: f64
     }
 
     for (key, node) in &mut world.nodes {
+        if node.pinned {
+            continue;
+        }
         let target = match key {
             Key::Core(core) => {
                 let angle = *core as f64 / cores as f64 * std::f64::consts::TAU;
@@ -327,6 +339,9 @@ pub fn describe(world: &World, key: &Key) -> String {
         )),
         _ => {}
     }
+    if node.pinned {
+        parts.insert(1, "pinned".to_string());
+    }
     for (what, names) in [
         ("talks to", others(|k| matches!(k, Key::Program(_)))),
         ("files", others(|k| matches!(k, Key::File(_)))),
@@ -341,34 +356,49 @@ pub fn describe(world: &World, key: &Key) -> String {
 
 pub struct Picture {
     pub lines: Vec<Line>,
-    pub clicks: Vec<(Rect, Key)>,
-    /// The cell of each node, for moving with the arrows.
-    pub places: Vec<(Key, usize, usize)>,
+    /// Where each node and its label are, for the mouse.
+    pub hits: Vec<(Rect, Key)>,
+    /// The cell of each node, also outside the picture, for the arrows.
+    pub places: Vec<(Key, i64, i64)>,
+    /// The overview shown when zoomed in.
+    pub map: Option<Rect>,
+    /// Zoom buttons, each acting like a key.
+    pub buttons: Vec<(Rect, char)>,
 }
+
+/// The size of the overview in cells, including its frame.
+const MAP: (usize, usize) = (24, 8);
 
 pub fn draw(
     world: &World,
     shown: &BTreeSet<Key>,
     selected: Option<&Key>,
+    camera: &Camera,
     columns: usize,
     rows: usize,
 ) -> Picture {
     let mut dots = Dots::new(columns, rows);
     let (width, height) = ((columns * 2) as f64, (rows * 4) as f64);
+    let project = |x: f64, y: f64| camera.project((x, y), (width, height));
+    let inside = |(x, y): (f64, f64)| x >= 0.0 && y >= 0.0 && x < width && y < height;
     let spot = |key: &Key| {
         let node = world.nodes.get(key).filter(|_| shown.contains(key))?;
-        Some((node.x * width, node.y * height))
+        Some(project(node.x, node.y))
     };
     let line = |dots: &mut Dots, a: &Key, b: &Key, style, rank| {
         if let (Some(from), Some(to)) = (spot(a), spot(b)) {
-            dots.line(from, to, style, rank);
+            // A line that only passes through says nothing.
+            if inside(from) || inside(to) {
+                dots.line(from, to, style, rank);
+            }
         }
     };
 
     // Every other program is a faint speck, so that all of them are there.
     for (key, node) in &world.nodes {
         if matches!(key, Key::Program(_)) && !shown.contains(key) {
-            dots.set(node.x * width, node.y * height, MUTED, 0);
+            let (x, y) = project(node.x, node.y);
+            dots.set(x, y, MUTED, 0);
         }
     }
 
@@ -454,14 +484,38 @@ pub fn draw(
     order.sort_by(|a, b| weight(b).total_cmp(&weight(a)));
 
     let mut taken = Taken(vec![false; columns * rows], columns);
+    // Keep the corners free for the zoom buttons and the overview.
+    let buttons = zoom_buttons(columns);
+    let corner = buttons.first().map_or(columns, |(area, _)| area.x);
+    let zoom_text = format!("{:.1}× ", camera.zoom);
+    let corner = corner.saturating_sub(zoom_text.chars().count());
+    taken.claim(corner, 0, columns - corner);
+    let map = (!camera.is_reset() && columns >= 70 && rows >= 16).then(|| Rect {
+        x: columns - MAP.0,
+        y: rows - MAP.1,
+        w: MAP.0,
+        h: MAP.1,
+    });
+    if let Some(map) = map {
+        for row in map.y..map.y + map.h {
+            taken.claim(map.x, row, map.w);
+        }
+    }
+
     let mut places = Vec::new();
-    let mut clicks = Vec::new();
+    let mut hits = Vec::new();
+    // The nodes that are inside the picture.
+    let mut seen = Vec::new();
     for key in &order {
         let Some((x, y)) = spot(key) else {
             continue;
         };
-        let column = (x as usize / 2).min(columns.saturating_sub(1));
-        let row = (y as usize / 4).min(rows.saturating_sub(1));
+        let cell = ((x / 2.0).floor() as i64, (y / 4.0).floor() as i64);
+        places.push(((*key).clone(), cell.0, cell.1));
+        if !inside((x, y)) {
+            continue;
+        }
+        let (column, row) = (cell.0 as usize, cell.1 as usize);
         let node = &world.nodes[*key];
         let (glyph, style) = match key {
             Key::Core(core) => {
@@ -480,8 +534,8 @@ pub fn draw(
         let style = if marked { "1;38;5;255;48;5;24" } else { style };
         taken.claim(column, row, 1);
         dots.text(column, row, &glyph.to_string(), style);
-        places.push(((*key).clone(), column, row));
-        clicks.push((
+        seen.push(((*key).clone(), column, row));
+        hits.push((
             Rect {
                 x: column,
                 y: row,
@@ -491,7 +545,8 @@ pub fn draw(
             (*key).clone(),
         ));
     }
-    for (key, column, row) in places.clone() {
+    let close = camera.zoom >= 2.0;
+    for (key, column, row) in seen {
         let marked = Some(&key) == selected;
         let node = &world.nodes[&key];
         let quiet = matches!(&key, Key::Program(_)) && node.cpu < 1.0 && node.heat < 0.1;
@@ -500,7 +555,7 @@ pub fn draw(
         let hub = matches!(&key, Key::Program(name)
             if world.parents.values().filter(|p| *p == name).count() >= 5);
         if matches!(key, Key::Core(_))
-            || (quiet && !big && !hub && !marked && world.nodes.len() > 60)
+            || (quiet && !big && !hub && !marked && !close && world.nodes.len() > 60)
         {
             continue;
         }
@@ -533,19 +588,29 @@ pub fn draw(
             _ => TEXT,
         };
         dots.text(start, row, &text, style);
-        clicks.push((
+        hits.push((
             Rect {
                 x: start,
                 y: row,
                 w: length,
                 h: 1,
             },
-            key,
+            key.clone(),
         ));
+        // Close up there is room to say more about a program.
+        if camera.zoom >= 3.0 && matches!(key, Key::Program(_)) && row + 1 < rows {
+            let mut more = format_memory(node.rss_kib);
+            if node.cpu >= 1.0 {
+                more = format!("{:.0}% · {more}", node.cpu);
+            }
+            if taken.claim(start, row + 1, more.chars().count()) {
+                dots.text(start, row + 1, &more, MUTED);
+            }
+        }
     }
 
     // Signals are rare and important, so they carry their name.
-    for ((x, y), flow) in moving {
+    for ((x, y), flow) in moving.into_iter().filter(|(at, _)| inside(*at)) {
         let (column, row) = (x as usize / 2, y as usize / 4);
         match flow {
             Flow::Signal(signal) => {
@@ -557,15 +622,111 @@ pub fn draw(
             _ => {}
         }
     }
-    if world.layers.cpu && rows > 8 {
-        dots.text(columns / 2 - 1, rows / 2, "CPU", TITLE);
+    let center = project(0.5, 0.5);
+    if world.layers.cpu && rows > 8 && inside(center) {
+        let column = (center.0 as usize / 2).saturating_sub(1);
+        dots.text(column, center.1 as usize / 4, "CPU", TITLE);
+    }
+
+    if let Some(map) = map {
+        draw_map(&mut dots, map, world, shown, selected, camera);
+    }
+    let style = if camera.is_reset() { MUTED } else { TITLE };
+    dots.blank(corner, 0, columns - corner, 1);
+    dots.text(corner, 0, &zoom_text, style);
+    for (area, key) in &buttons {
+        let label = match key {
+            '0' => " fit ",
+            '+' => " + ",
+            _ => " - ",
+        };
+        dots.text(area.x, area.y, label, "1;38;5;255;48;5;238");
     }
 
     Picture {
         lines: dots.lines(),
-        clicks,
+        hits,
         places,
+        map,
+        buttons,
     }
+}
+
+/// The zoom buttons in the top right corner, from left to right.
+fn zoom_buttons(columns: usize) -> Vec<(Rect, char)> {
+    let mut x = columns.saturating_sub(3 + 1 + 3 + 1 + 5);
+    [('-', 3), ('+', 3), ('0', 5)]
+        .into_iter()
+        .map(|(key, w)| {
+            let area = Rect { x, y: 0, w, h: 1 };
+            x += w + 1;
+            (area, key)
+        })
+        .collect()
+}
+
+/// The whole web in small, with a frame around what is on screen.
+fn draw_map(
+    dots: &mut Dots,
+    map: Rect,
+    world: &World,
+    shown: &BTreeSet<Key>,
+    selected: Option<&Key>,
+    camera: &Camera,
+) {
+    dots.blank(map.x, map.y, map.w, map.h);
+    let bar = "─".repeat(map.w - 2);
+    dots.text(map.x, map.y, &format!("╭{bar}╮"), FAINT);
+    for row in map.y + 1..map.y + map.h - 1 {
+        dots.text(map.x, row, "│", FAINT);
+        dots.text(map.x + map.w - 1, row, "│", FAINT);
+    }
+    dots.text(map.x, map.y + map.h - 1, &format!("╰{bar}╯"), FAINT);
+
+    // The inside, in dots.
+    let origin = (((map.x + 1) * 2) as f64, ((map.y + 1) * 4) as f64);
+    let size = (((map.w - 2) * 2) as f64, ((map.h - 2) * 4) as f64);
+    let at = |x: f64, y: f64| {
+        (
+            origin.0 + x.clamp(0.0, 1.0) * (size.0 - 1.0),
+            origin.1 + y.clamp(0.0, 1.0) * (size.1 - 1.0),
+        )
+    };
+    for (key, node) in &world.nodes {
+        let style = match key {
+            Key::Program(_) => MUTED,
+            Key::File(_) if shown.contains(key) => CYAN,
+            Key::Host(_) if shown.contains(key) => GOOD,
+            _ => continue,
+        };
+        let (x, y) = at(node.x, node.y);
+        dots.set(x, y, style, 1);
+    }
+    let half = 0.5 / camera.zoom;
+    let (left, top) = at(camera.x - half, camera.y - half);
+    let (right, bottom) = at(camera.x + half, camera.y + half);
+    for (a, b) in [
+        ((left, top), (right, top)),
+        ((right, top), (right, bottom)),
+        ((right, bottom), (left, bottom)),
+        ((left, bottom), (left, top)),
+    ] {
+        dots.line(a, b, TITLE, 3);
+    }
+    if let Some(node) = selected.and_then(|key| world.nodes.get(key)) {
+        let (x, y) = at(node.x, node.y);
+        for (dx, dy) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+            dots.set(x + dx, y + dy, START, 4);
+        }
+    }
+}
+
+/// The place in the web that a cell of the overview stands for.
+pub fn map_place(map: Rect, column: usize, row: usize) -> (f64, f64) {
+    let along = |cell: usize, start: usize, cells: usize| {
+        ((cell as f64 + 0.5 - (start + 1) as f64) / (cells - 2) as f64).clamp(0.0, 1.0)
+    };
+    (along(column, map.x, map.w), along(row, map.y, map.h))
 }
 
 #[cfg(test)]
@@ -603,12 +764,18 @@ mod tests {
             signal: 9,
         });
         for (columns, rows) in [(80, 18), (200, 50)] {
-            let shown = visible(&world, None, 40);
+            let shown = visible(&world, None, 40, false);
             for _ in 0..50 {
-                arrange(&mut world, &shown, columns as f64 * 2.0, rows as f64 * 4.0);
+                arrange(
+                    &mut world,
+                    &shown,
+                    &shown,
+                    columns as f64 * 2.0,
+                    rows as f64 * 4.0,
+                );
                 world.advance(0.02);
             }
-            let picture = draw(&world, &shown, None, columns, rows);
+            let picture = draw(&world, &shown, None, &Camera::default(), columns, rows);
             assert_eq!(picture.lines.len(), rows);
             assert!(picture.lines.iter().all(|l| width(l) == columns));
             assert!(world

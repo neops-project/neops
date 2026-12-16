@@ -53,6 +53,7 @@ impl Dialog {
         match self {
             Dialog::Help => match key {
                 Key::Click { .. } | Key::ScrollUp | Key::ScrollDown => Outcome::Stay,
+                Key::Drag { .. } | Key::Release { .. } | Key::Pointer { .. } => Outcome::Stay,
                 _ => Outcome::Close,
             },
             // Only an explicit yes sends the signal; Enter does not.
@@ -217,7 +218,8 @@ impl Dialog {
                     ("a", "all processes or this terminal"),
                     ("d", "show or hide the diagrams"),
                     ("space", "pause"),
-                    ("+ -", "refresh faster or slower"),
+                    ("+ -", "speed; in the web: zoom (0 fits all)"),
+                    ("web", "drag; wheel zooms; ⇧arrows o p u"),
                     ("mouse, q", "click things and use the wheel; quit"),
                 ] {
                     content.push(vec![span(CYAN, format!("{keys:<10}")), span(TEXT, what)]);

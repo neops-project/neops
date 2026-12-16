@@ -118,10 +118,25 @@ on the right. Dots travel along the lines when something happens: data is read,
 written, sent or received, or a core works for a program. The log below says the
 same in words.
 
-Arrows or a click select a node and highlight its connections; Enter opens its
-processes. `f`, `w` and `c` switch files, network and CPU on and off, `i` hides
-idle programs, `l` shows every pipe and socket between programs, and space
-freezes the picture.
+Arrows or a click select a node and highlight its connections; Enter or a
+second click opens its processes. You can look around and rearrange it:
+
+| Mouse                | Keys        |                                          |
+|----------------------|-------------|------------------------------------------|
+| wheel                | `+` `-`     | zoom, around the pointer or selection    |
+| drag the background  | Shift+arrows| pan                                      |
+| click the overview   |             | jump there (shown when zoomed or panned) |
+| `fit` button         | `0`, Home   | show everything again                    |
+|                      | `o`         | zoom in on the selected node             |
+| drag a node          | `p`         | pin it in place; `p` again releases it   |
+|                      | `u`         | release all pinned nodes                 |
+
+Zooming in makes room for more: further files, computers and programs appear,
+from 2× also idle ones, and from 3× each program shows its memory and CPU.
+
+`f`, `w` and `c` switch files, network and CPU on and off, `i` shows idle
+programs too, `l` shows every pipe and socket between programs, and space
+freezes the picture, which can still be explored.
 
 What can be watched depends on who runs neops:
 

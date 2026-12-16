@@ -2,6 +2,7 @@
 //! lines whenever data is moved, work is done or a signal is sent.
 
 mod braille;
+mod camera;
 mod collect;
 mod events;
 mod kernel;
@@ -18,6 +19,7 @@ use std::time::{Duration, Instant};
 use super::input::Key as Press;
 use crate::canvas::Rect;
 use crate::ui::*;
+use camera::Camera;
 use events::Message;
 pub use world::Key;
 use world::{Flow, World};
@@ -30,26 +32,72 @@ pub struct Web {
     files: kernel::Status,
     signals: kernel::Status,
     pub selected: Option<Key>,
-    places: Vec<(Key, usize, usize)>,
+    camera: Camera,
+    /// What was last drawn, which keys and the mouse refer to.
+    size: (usize, usize),
+    places: Vec<(Key, i64, i64)>,
+    hits: Vec<(Rect, Key)>,
+    map: Option<Rect>,
+    /// What the mouse button is held on.
+    grab: Option<Grab>,
+    pointer: (usize, usize),
     last: Instant,
+}
+
+/// The canvas starts below the legend.
+const CANVAS_TOP: usize = 1;
+/// How much one step of the wheel or one press of a key zooms.
+const WHEEL: f64 = 1.25;
+const STEP: f64 = 1.5;
+
+enum Held {
+    Node(Key),
+    Background,
+    Map,
+}
+
+struct Grab {
+    held: Held,
+    /// The cell last seen under the pointer.
+    at: (usize, usize),
+    moved: bool,
+    /// The node was selected before, so a click on it opens it.
+    again: bool,
+}
+
+/// The node at a cell, or else one right next to it.
+fn hit(hits: &[(Rect, Key)], column: usize, row: usize) -> Option<&Key> {
+    let exact = hits.iter().find(|(area, _)| area.contains(column, row));
+    let near = || {
+        hits.iter()
+            .filter(|(area, _)| area.w == 1)
+            .filter(|(area, _)| area.x.abs_diff(column) <= 2 && area.y.abs_diff(row) <= 1)
+            .min_by_key(|(area, _)| area.x.abs_diff(column) + 2 * area.y.abs_diff(row))
+    };
+    exact.or_else(near).map(|(_, key)| key)
 }
 
 /// The node reached from the selected one with an arrow key.
 fn neighbour(
-    places: &[(Key, usize, usize)],
+    places: &[(Key, i64, i64)],
+    size: (usize, usize),
     from: Option<&Key>,
     direction: (f64, f64),
 ) -> Option<Key> {
     let Some(&(_, x, y)) = places.iter().find(|(k, ..)| Some(k) == from) else {
-        // Start with the most important one.
-        return places.first().map(|p| p.0.clone());
+        // Start with the most important one on screen.
+        let on_screen = |&&(_, x, y): &&(Key, i64, i64)| {
+            (0..size.0 as i64).contains(&x) && (0..size.1 as i64).contains(&y)
+        };
+        let first = places.iter().find(on_screen).or_else(|| places.first());
+        return first.map(|p| p.0.clone());
     };
     places
         .iter()
         .filter_map(|(key, column, row)| {
             // A character cell is about twice as tall as it is wide.
-            let dx = (*column as f64 - x as f64) / 2.0;
-            let dy = *row as f64 - y as f64;
+            let dx = (column - x) as f64 / 2.0;
+            let dy = (row - y) as f64;
             let along = dx * direction.0 + dy * direction.1;
             let across = (dx * direction.1 - dy * direction.0).abs();
             (along > 0.0).then_some((along + 2.0 * across, key))
@@ -78,7 +126,13 @@ impl Web {
             files: kernel.files,
             signals: kernel.signals,
             selected: None,
+            camera: Camera::default(),
+            size: (0, 0),
             places: Vec::new(),
+            hits: Vec::new(),
+            map: None,
+            grab: None,
+            pointer: (0, 0),
             last: Instant::now(),
         }
     }
@@ -91,19 +145,174 @@ impl Web {
         }
     }
 
-    pub fn click(&mut self, key: Key) -> bool {
-        let again = self.selected.as_ref() == Some(&key);
-        self.selected = Some(key);
-        again
+    /// The size of the picture in dots.
+    fn dots(&self) -> (f64, f64) {
+        ((self.size.0 * 2) as f64, (self.size.1 * 4) as f64)
+    }
+
+    /// The dot in the middle of a cell of the picture.
+    fn dot(column: usize, row: usize) -> (f64, f64) {
+        ((column * 2) as f64 + 1.0, (row * 4) as f64 + 2.0)
+    }
+
+    /// The cell of the picture under a cell of the view.
+    fn canvas(&self, column: usize, row: usize) -> Option<(usize, usize)> {
+        let row = row.checked_sub(CANVAS_TOP)?;
+        (column < self.size.0 && row < self.size.1).then_some((column, row))
+    }
+
+    fn selected_at(&self) -> Option<(f64, f64)> {
+        let node = self.world.nodes.get(self.selected.as_ref()?)?;
+        Some((node.x, node.y))
+    }
+
+    /// The left button was pressed.
+    pub fn press(&mut self, column: usize, row: usize) {
+        self.grab = None;
+        let Some((column, row)) = self.canvas(column, row) else {
+            return;
+        };
+        let map = self.map.filter(|map| map.contains(column, row));
+        let (held, again) = if let Some(map) = map {
+            let zoom = self.camera.zoom_target();
+            self.camera
+                .center_on(scene::map_place(map, column, row), zoom);
+            (Held::Map, false)
+        } else if let Some(key) = hit(&self.hits, column, row).cloned() {
+            let again = self.selected.as_ref() == Some(&key);
+            self.selected = Some(key.clone());
+            (Held::Node(key), again)
+        } else {
+            (Held::Background, false)
+        };
+        self.grab = Some(Grab {
+            held,
+            at: (column, row),
+            moved: false,
+            again,
+        });
+    }
+
+    /// The mouse moved with the button held: moves the node that was pressed,
+    /// or the whole picture.
+    pub fn drag(&mut self, column: usize, row: usize) {
+        let size = self.dots();
+        let column = column.min(self.size.0.saturating_sub(1));
+        let row = row.saturating_sub(CANVAS_TOP);
+        let row = row.min(self.size.1.saturating_sub(1));
+        let Some(grab) = &mut self.grab else {
+            return;
+        };
+        if (column, row) == grab.at {
+            return;
+        }
+        let from = Self::dot(grab.at.0, grab.at.1);
+        let to = Self::dot(column, row);
+        grab.at = (column, row);
+        grab.moved = true;
+        match &grab.held {
+            Held::Node(key) => {
+                if let Some(node) = self.world.nodes.get_mut(key) {
+                    (node.x, node.y) = self.camera.unproject(to, size);
+                    node.pinned = true;
+                }
+            }
+            Held::Background => self.camera.drag((to.0 - from.0, to.1 - from.1), size),
+            Held::Map => {
+                if let Some(map) = self.map {
+                    let zoom = self.camera.zoom_target();
+                    self.camera
+                        .center_on(scene::map_place(map, column, row), zoom);
+                }
+            }
+        }
+    }
+
+    /// The button was let go. Returns `true` to open the selected node.
+    pub fn release(&mut self) -> bool {
+        match self.grab.take() {
+            Some(Grab {
+                held: Held::Node(_),
+                moved: false,
+                again,
+                ..
+            }) => again,
+            Some(Grab {
+                held: Held::Background,
+                moved: false,
+                ..
+            }) => {
+                self.selected = None;
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Where the wheel is about to be turned.
+    pub fn point(&mut self, column: usize, row: usize) {
+        self.pointer = (column, row);
+    }
+
+    /// Zooms around the selection if it is on screen, else around the middle.
+    fn zoom_by_key(&mut self, factor: f64) {
+        let size = self.dots();
+        let middle = (size.0 / 2.0, size.1 / 2.0);
+        let dot = self
+            .selected_at()
+            .map(|at| self.camera.project(at, size))
+            .filter(|d| d.0 >= 0.0 && d.1 >= 0.0 && d.0 < size.0 && d.1 < size.1);
+        self.camera.zoom_at(factor, dot.unwrap_or(middle), size);
     }
 
     pub fn key(&mut self, press: Press) {
+        let size = self.dots();
+        let pan = |x: f64, y: f64| (x * size.0 / 6.0, y * size.1 / 6.0);
         let layers = &mut self.world.layers;
         let direction = match press {
             Press::Left => (-1.0, 0.0),
             Press::Right => (1.0, 0.0),
             Press::Up => (0.0, -1.0),
             Press::Down => (0.0, 1.0),
+            // The picture moves against the direction of looking.
+            Press::ShiftLeft => return self.camera.drag(pan(1.0, 0.0), size),
+            Press::ShiftRight => return self.camera.drag(pan(-1.0, 0.0), size),
+            Press::ShiftUp => return self.camera.drag(pan(0.0, 1.0), size),
+            Press::ShiftDown => return self.camera.drag(pan(0.0, -1.0), size),
+            Press::ScrollUp | Press::ScrollDown => {
+                let factor = if press == Press::ScrollUp {
+                    WHEEL
+                } else {
+                    1.0 / WHEEL
+                };
+                let (column, row) = self.pointer;
+                return match self.canvas(column, row) {
+                    Some((column, row)) => {
+                        self.camera.zoom_at(factor, Self::dot(column, row), size)
+                    }
+                    None => self.zoom_by_key(factor),
+                };
+            }
+            Press::Char('+' | '=') => return self.zoom_by_key(STEP),
+            Press::Char('-') => return self.zoom_by_key(1.0 / STEP),
+            Press::Char('0') | Press::Home => return self.camera.reset(),
+            Press::Char('o') => {
+                if let Some(at) = self.selected_at() {
+                    self.camera
+                        .center_on(at, self.camera.zoom_target().max(3.0));
+                }
+                return;
+            }
+            Press::Char('p') => {
+                let selected = self.selected.as_ref();
+                if let Some(node) = selected.and_then(|key| self.world.nodes.get_mut(key)) {
+                    node.pinned = !node.pinned;
+                }
+                return;
+            }
+            Press::Char('u') => {
+                return self.world.nodes.values_mut().for_each(|n| n.pinned = false)
+            }
             Press::Char('f') => return layers.files = !layers.files,
             Press::Char('w') => return layers.network = !layers.network,
             Press::Char('c') => return layers.cpu = !layers.cpu,
@@ -111,7 +320,11 @@ impl Web {
             Press::Char('l') => return layers.links = !layers.links,
             _ => return,
         };
-        self.selected = neighbour(&self.places, self.selected.as_ref(), direction);
+        self.selected = neighbour(&self.places, self.size, self.selected.as_ref(), direction);
+        // Follow the selection when it leaves the screen.
+        if let Some(at) = self.selected_at() {
+            self.camera.keep_visible(at);
+        }
     }
 
     /// Takes in what has happened and moves everything on.
@@ -129,10 +342,12 @@ impl Web {
                 Message::Event(event) => self.world.event(event),
             }
         }
+        // After a slow frame, do not jump.
+        let step = away.min(Duration::from_millis(200)).as_secs_f64();
+        // Looking around works in a frozen picture too.
+        self.camera.advance(step);
         if !paused {
-            // After a slow frame, do not jump.
-            let step = away.min(Duration::from_millis(200));
-            self.world.advance(step.as_secs_f64());
+            self.world.advance(step);
         }
     }
 
@@ -171,7 +386,7 @@ impl Web {
         columns: usize,
         rows: usize,
         paused: bool,
-    ) -> (Vec<Line>, Vec<(Rect, Key)>) {
+    ) -> (Vec<Line>, Vec<(Rect, char)>) {
         self.update(paused);
         if columns < 60 || rows < 14 {
             let text = "  The web needs a window of at least 60×18.";
@@ -181,21 +396,43 @@ impl Web {
         let web_rows = rows - 1 - log_rows - 1;
 
         let room = (columns * web_rows / 80).clamp(20, 90);
-        let shown = scene::visible(&self.world, self.selected.as_ref(), room);
+        let selected = self.selected.as_ref();
+        let base = scene::visible(&self.world, selected, room, false);
+        // Zoomed in, fewer nodes share the screen, so more of them fit.
+        let zoom = self.camera.zoom_target();
+        let shown = if zoom > 1.0 {
+            let room = (room as f64 * zoom * zoom) as usize;
+            scene::visible(&self.world, selected, room, zoom >= 2.0)
+        } else {
+            base.clone()
+        };
+        self.size = (columns, web_rows);
         if !paused {
-            let size = (columns as f64 * 2.0, web_rows as f64 * 4.0);
-            scene::arrange(&mut self.world, &shown, size.0, size.1);
+            let (width, height) = self.dots();
+            scene::arrange(&mut self.world, &shown, &base, width, height);
         }
         let selected = self.selected.as_ref();
-        let picture = scene::draw(&self.world, &shown, selected, columns, web_rows);
+        let picture = scene::draw(
+            &self.world,
+            &shown,
+            selected,
+            &self.camera,
+            columns,
+            web_rows,
+        );
         self.places = picture.places;
+        self.hits = picture.hits;
+        self.map = picture.map;
 
         let mut lines = vec![self.legend(columns)];
         lines.extend(picture.lines);
         // What is selected, or else a title for what just happened.
         let title = match &self.selected {
             Some(key) => span(TITLE, scene::describe(&self.world, key)),
-            None => span(MUTED, "what just happened · arrows select a node"),
+            None => span(
+                MUTED,
+                "what just happened · drag to look around, wheel to zoom",
+            ),
         };
         lines.push(edge('─', '─', &[title], columns));
         let log = &self.world.log;
@@ -215,15 +452,15 @@ impl Web {
                 None => Line::new(),
             });
         }
-        let clicks = picture
-            .clicks
+        let buttons = picture
+            .buttons
             .into_iter()
             .map(|(mut area, key)| {
-                area.y += 1;
+                area.y += CANVAS_TOP;
                 (area, key)
             })
             .collect();
-        (lines, clicks)
+        (lines, buttons)
     }
 }
 

@@ -8,8 +8,8 @@ use std::time::Duration;
 /// Alternate screen, no line wrapping, hidden cursor and mouse reports.
 /// `LEAVE` undoes all of it.
 const ENTER: &str = "\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[2J";
-const MOUSE_ON: &str = "\x1b[?1000h\x1b[?1006h";
-const LEAVE: &str = "\x1b[?1006l\x1b[?1000l\x1b[?7h\x1b[?25h\x1b[?1049l";
+const MOUSE_ON: &str = "\x1b[?1000h\x1b[?1002h\x1b[?1006h";
+const LEAVE: &str = "\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?7h\x1b[?25h\x1b[?1049l";
 
 fn stty(args: &[&str]) -> io::Result<String> {
     let output = Command::new("stty")

@@ -51,11 +51,26 @@ impl Dots {
     }
 
     pub fn line(&mut self, from: (f64, f64), to: (f64, f64), style: &'static str, rank: u8) {
+        // Zoomed in, most of a line may be far outside.
+        let size = ((self.columns * 2) as f64, (self.rows * 4) as f64);
+        let Some((from, to)) = clip(from, to, size) else {
+            return;
+        };
         let (dx, dy) = (to.0 - from.0, to.1 - from.1);
         let steps = dx.abs().max(dy.abs()).ceil().max(1.0);
         for i in 0..=steps as usize {
             let at = i as f64 / steps;
             self.set(from.0 + dx * at, from.1 + dy * at, style, rank);
+        }
+    }
+
+    /// Empties a rectangle of cells.
+    pub fn blank(&mut self, column: usize, row: usize, width: usize, height: usize) {
+        for y in row..(row + height).min(self.rows) {
+            for x in column..(column + width).min(self.columns) {
+                let cell = &mut self.cells[y * self.columns + x];
+                (cell.dots, cell.rank, cell.style, cell.text) = (0, 0, TEXT, None);
+            }
         }
     }
 
@@ -94,10 +109,42 @@ impl Dots {
     }
 }
 
+/// The part of a line inside `0..size`, by the method of Liang and Barsky.
+fn clip(from: (f64, f64), to: (f64, f64), size: (f64, f64)) -> Option<((f64, f64), (f64, f64))> {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let (mut enter, mut leave) = (0.0f64, 1.0f64);
+    for (towards, room) in [
+        (-dx, from.0),
+        (dx, size.0 - from.0),
+        (-dy, from.1),
+        (dy, size.1 - from.1),
+    ] {
+        if towards == 0.0 {
+            if room < 0.0 {
+                return None;
+            }
+        } else if towards < 0.0 {
+            enter = enter.max(room / towards);
+        } else {
+            leave = leave.min(room / towards);
+        }
+    }
+    let at = |t: f64| (from.0 + dx * t, from.1 + dy * t);
+    (enter <= leave).then(|| (at(enter), at(leave)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ui::paint;
+
+    #[test]
+    fn cuts_lines_at_the_edges() {
+        let size = (10.0, 10.0);
+        let cut = clip((-1e9, 5.0), (1e9, 5.0), size).unwrap();
+        assert!(cut.0 .0.abs() < 1e-3 && (cut.1 .0 - 10.0).abs() < 1e-3);
+        assert_eq!(clip((-5.0, -5.0), (-1.0, 20.0), size), None);
+    }
 
     #[test]
     fn draws_braille() {
