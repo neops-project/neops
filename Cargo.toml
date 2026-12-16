@@ -1,0 +1,7 @@
+[package]
+name = "neops"
+version = "0.1.0"
+edition = "2021"
+description = "A small, modern take on ps"
+
+[dependencies]
