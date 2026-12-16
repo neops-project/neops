@@ -189,6 +189,15 @@ see the machine as a 3D city that moves with it:
 | flat tiles in the west              | files in use                                  |
 | gems in the east                    | other computers                               |
 | moving dots                         | reads, writes, network and drive traffic, CPU and graphics work, signals |
+| cubes above a selected program      | its threads; lines lead to the core they run on |
+
+The page opens **calm**: one building for each program, the processors, memory,
+devices and other computers, and the main traffic. **Normal** adds a tower for
+each process, files, hardware and more panels. **Everything** also shows where
+each core's time goes and how deeply it sleeps, which devices interrupt which
+core, USB devices, the drivers in the kernel, process IDs, drive traffic per
+process and which core runs what. `details` switches single things; the choice
+is kept by the browser.
 
 The panels show the busiest programs, the course of the last minutes, the load
 of each processor, readings of the machine and a list of events.
@@ -202,7 +211,8 @@ of each processor, readings of the machine and a list of events.
 | follow one program              | `F`: the camera stays on it, the rest dims  |
 | look back in time               | click or drag in the timeline at the bottom |
 | pause, and back to the present  | space, `live` button                        |
-| hide kinds of things            | the buttons in the top bar                  |
+| calm, normal, everything        | `1`, `2`, `3`                               |
+| choose single things            | `details` or `D`                            |
 | change the look                 | `V`: normal, thermal, night vision, old screen |
 | whole city, from above, panels  | `0`, `T`, `P`                               |
 

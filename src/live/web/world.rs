@@ -589,6 +589,9 @@ mod tests {
             rss_kib: 100,
             threads: 1,
             state: 'S',
+            read: 0.0,
+            written: 0.0,
+            age: 0,
         }
     }
 

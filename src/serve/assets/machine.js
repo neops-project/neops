@@ -3,9 +3,12 @@
 
 import * as THREE from './three.module.min.js';
 import { app, scene, label, bytes, count, FLOW } from './stage.js';
+import { friendly } from './deep.js';
 
-const all = new THREE.Group();
-scene.add(all);
+// One group for each thing that can be switched off.
+const groups = Object.fromEntries(['plate', 'cores', 'memory', 'devices', 'filesystems', 'sensors', 'power']
+  .map(name => [name, new THREE.Group()]));
+scene.add(...Object.values(groups));
 export const pickables = [];
 const parts = [];
 
@@ -39,21 +42,23 @@ const base = new THREE.Mesh(new THREE.CircleGeometry(11.2, 96),
   new THREE.MeshBasicMaterial({ color: 0x0b1226, transparent: true, opacity: 0.85 }));
 base.rotation.x = -Math.PI / 2;
 base.position.y = 0.005;
-all.add(base);
+groups.plate.add(base);
 const ticks = [];
 for (let i = 0; i < 120; i++) {
   const a = i / 120 * Math.PI * 2;
   const long = i % 10 ? 11.55 : 12;
   ticks.push(new THREE.Vector3(Math.cos(a) * 11.2, 0.03, Math.sin(a) * 11.2), new THREE.Vector3(Math.cos(a) * long, 0.03, Math.sin(a) * long));
 }
-all.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(ticks),
+groups.plate.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(ticks),
   new THREE.LineBasicMaterial({ color: 0x2b4478 })));
 
 // ------------------------------------------------------------- the processors
 
 export const cores = [];
 
-function setCores(loads, details) {
+const SPLIT = [['programs', 0x44ff88], ['kernel', 0xffa033], ['waiting', 0xff4d6d], ['interrupts', 0xc07bff]];
+
+function setCores(loads, details, sources) {
   if (cores.length < loads.length) {
     // The two threads of one core stand side by side.
     const order = loads.map((_, i) => i).sort((a, b) => (details[a]?.core ?? a) - (details[b]?.core ?? b) || a - b);
@@ -62,7 +67,7 @@ function setCores(loads, details) {
     order.forEach((index, place) => {
       if (cores[index]) return;
       const tower = new THREE.Mesh(box, glow(0x44ff88));
-      const cap = new THREE.Mesh(box, glow(0x44ff88, 0.6));
+      const cap = new THREE.Mesh(box, glow(0x44ff88, 0.22));
       const clock = new THREE.Mesh(box, new THREE.MeshBasicMaterial({ color: 0x5b86ff }));
       const x = (place % columns - (columns - 1) / 2) * 1.75;
       const z = (Math.floor(place / columns) - (rows - 1) / 2) * 1.75;
@@ -72,25 +77,38 @@ function setCores(loads, details) {
       tower.scale.set(1.05, 1, 1.05);
       cap.scale.set(1.15, 0.18, 1.15);
       clock.scale.set(0.12, 1, 0.12);
-      all.add(tower, cap, clock);
-      cores[index] = { tower, cap, clock, load: 0, target: 0, thing: part(tower, `cpu${index}`, 6) };
+      // Where the time goes, stacked, and how deeply it sleeps.
+      const split = SPLIT.map(([, color]) => {
+        const piece = new THREE.Mesh(box, glow(color, 0.12));
+        piece.position.set(x, 0, z);
+        return piece;
+      });
+      const sleep = new THREE.Mesh(box, new THREE.MeshBasicMaterial({ color: 0x3d7f99 }));
+      sleep.position.set(x - 0.68, 0, z);
+      groups.cores.add(tower, cap, clock, sleep, ...split);
+      cores[index] = { tower, cap, clock, split, sleep, load: 0, target: 0, thing: part(tower, `cpu${index}`, 6) };
     });
   }
   loads.forEach((load, i) => {
     const one = cores[i];
-    const detail = details[i] ?? { mhz: 0, max: 0, temp: 0, core: i };
+    const detail = details[i] ?? { mhz: 0, max: 0, temp: 0, core: i, split: [0, 0, 0, 0], sleep: [] };
     one.target = load;
     one.detail = detail;
     one.thing.lines = [`cpu${i} (core ${detail.core})`, `${Math.round(load)}% busy`,
       `${(detail.mhz / 1000).toFixed(2)} of ${(detail.max / 1000).toFixed(2)} GHz`,
-      ...(detail.temp ? [`${Math.round(detail.temp)} °C`] : [])];
+      ...(detail.temp ? [`${Math.round(detail.temp)} °C`] : []),
+      SPLIT.map(([name], k) => `${name} ${Math.round(detail.split[k])}%`).join(' · '),
+      ...(detail.sleep.length ? [`asleep: ${detail.sleep.map(([name, share]) => `${name} ${Math.round(share)}%`).join(' · ')}`] : []),
+      ...sources.map(s => [s.rates[i], s.name]).filter(s => s[0] >= 1).sort((a, b) => b[0] - a[0]).slice(0, 4)
+        .map(([rate, name]) => `${friendly(name)}: ${count(rate)} interrupts/s`)];
     one.thing.label.element.textContent = `cpu${i} ${Math.round(load)}%${detail.temp ? ` ${Math.round(detail.temp)}°` : ''}`;
   });
 }
 
-export const coreTop = i => cores[i]
+// The top of a core's tower, if cores are shown.
+export const coreTop = i => app.show.cores && cores[i]
   ? new THREE.Vector3(cores[i].tower.position.x, cores[i].tower.scale.y, cores[i].tower.position.z)
-  : new THREE.Vector3(0, 1, 0);
+  : null;
 
 const cpuLabel = label('CPU', 'zone', 90);
 cpuLabel.at.set(0, 6.5, 0);
@@ -99,7 +117,7 @@ cpuLabel.at.set(0, 6.5, 0);
 
 const memory = new THREE.Group();
 memory.position.y = 0.04;
-all.add(memory);
+groups.memory.add(memory);
 const SHARES = [
   ['programs', 'programs', 0x4f7cff], ['shared', 'shared', 0x7b5cff], ['cache', 'file cache', 0x1f9aa8],
   ['kernel', 'kernel', 0x9a7bff], ['other', 'other', 0x55627f], ['free', 'free', 0x16203a],
@@ -153,7 +171,7 @@ function setDrives(list) {
       const mesh = new THREE.Mesh(rod, glow(0xd8b26a, 0.15));
       mesh.position.set(-13.6, 0, fromMiddle(drives.size) * 3.3);
       mesh.scale.set(1.05, 0.9, 1.05);
-      all.add(mesh);
+      groups.devices.add(mesh);
       one = { mesh, thing: part(mesh, drive.name, 25), rate: 0 };
       one.thing.label.at.set(-13.6, 2.4, mesh.position.z);
       drives.set(drive.name, one);
@@ -175,7 +193,7 @@ function setCards(list) {
       const mesh = new THREE.Mesh(hoop, glow(0x4dff8c, 0.1));
       mesh.position.set(13.8, 1.35, fromMiddle(cards.size) * 3.3);
       mesh.rotation.y = Math.PI / 2;
-      all.add(mesh);
+      groups.devices.add(mesh);
       one = { mesh, thing: part(mesh, card.name, 24), rate: 0 };
       one.thing.label.at.set(13.8, 3.2, mesh.position.z);
       cards.set(card.name, one);
@@ -191,12 +209,14 @@ function setCards(list) {
 
 // The busiest connected card, through which traffic is shown to pass.
 export function gateway() {
+  if (!app.show.devices) return null;
   const up = [...cards.values()].filter(c => c.up);
   const best = up.sort((a, b) => b.rate - a.rate)[0];
   return best ? best.mesh.position.clone() : null;
 }
 
 export function driveTop() {
+  if (!app.show.devices) return null;
   const best = [...drives.entries()].filter(([name]) => name.startsWith('nvme') || name.startsWith('sd'))[0];
   const one = best?.[1] ?? drives.values().next().value;
   return one ? new THREE.Vector3(one.mesh.position.x, 1.2, one.mesh.position.z) : null;
@@ -215,7 +235,7 @@ function setMounts(list) {
       glass.position.set(-36, 0, z);
       filled.position.set(-36, 0, z);
       filled.scale.set(1.5, 0.1, 1.5);
-      all.add(glass, filled);
+      groups.filesystems.add(glass, filled);
       one = { filled, thing: part(filled, mount.path, 55) };
       one.thing.label.at.set(-36, 7, z);
       mounts.set(mount.path, one);
@@ -241,7 +261,7 @@ function setGraphics(gpu, busy) {
     body.scale.set(4, 0.7, 2.6);
     const meter = new THREE.Mesh(box, glow(0xff5fd2, 0.5));
     meter.position.set(0, 0.7, 19);
-    all.add(body, meter);
+    groups.power.add(body, meter);
     graphics = { meter, thing: part(body, 'graphics', 45) };
     graphics.thing.label.at.set(0, 3.6, 19);
   }
@@ -259,13 +279,15 @@ function setBattery(found) {
     glass.scale.set(1.1, 3, 1.1);
     filled.position.set(0, 0, 24.5);
     filled.scale.set(1, 1, 1);
-    all.add(glass, filled);
+    groups.power.add(glass, filled);
     battery = { filled, thing: part(filled, 'battery', 30) };
     battery.thing.label.at.set(0, 3.8, 24.5);
   }
   battery.filled.scale.y = Math.max(found.percent / 100 * 3, 0.05);
-  battery.thing.lines = ['battery', `${found.percent}% · ${found.status.toLowerCase()}`];
-  battery.thing.label.element.textContent = `battery ${found.percent}%`;
+  const power = found.watts >= 0.5 ? `${found.watts.toFixed(1)} W` : '';
+  battery.thing.lines = ['battery', `${found.percent}% · ${found.status.toLowerCase()}`,
+    ...(power ? [`${found.status === 'Charging' ? 'charging with' : 'the machine draws'} ${power}`] : [])];
+  battery.thing.label.element.textContent = `battery ${found.percent}%${power ? ' · ' + power : ''}`;
 }
 
 const thermometers = new Map();
@@ -290,7 +312,7 @@ function setTemperatures(sensors, fans) {
       const i = thermometers.size;
       mesh.position.set(i % 2 ? 1.8 : -1.8, 0, -15.5 - Math.floor(i / 2) * 4.2);
       mesh.scale.set(0.45, 1, 0.45);
-      all.add(mesh);
+      groups.sensors.add(mesh);
       one = { mesh, thing: part(mesh, name, 18) };
       thermometers.set(name, one);
     }
@@ -306,7 +328,7 @@ function setTemperatures(sensors, fans) {
 
 export function setMachine(state, send) {
   const hw = state.hw;
-  setCores(state.cores, hw.cores);
+  setCores(state.cores, hw.cores, hw.interrupts);
   setMemory({ ...hw.memory, swapTotal: state.memory.swapTotal, swapUsed: state.memory.swapUsed });
   setDrives(hw.disks);
   setCards(hw.network);
@@ -316,32 +338,53 @@ export function setMachine(state, send) {
   setTemperatures(hw.sensors, hw.fans);
   cpuLabel.element.textContent = `CPU ${Math.round(state.cpu)}% · ${count(hw.kernel.switches)} switches/s`;
   memoryLabel.element.textContent = `memory ${Math.round(state.memory.used / state.memory.total * 100)}%`;
-  if (!send || !app.layers.hardware) return;
+  if (!send || !app.show.devices) return;
   // Data moving between the devices and the processors, as much as is counted.
   const amount = rate => Math.min(Math.ceil(Math.log10(rate / 1024 + 1)), 4);
   const middle = new THREE.Vector3(0, 0.6, 0);
   for (const drive of drives.values()) {
     const at = new THREE.Vector3(drive.mesh.position.x, 1.1, drive.mesh.position.z);
+    if (!app.show.drive) continue;
     for (let i = 0; i < amount(drive.read ?? 0); i++) send(at, middle, FLOW.diskread, 0.8, i * 0.12);
     for (let i = 0; i < amount(drive.written ?? 0); i++) send(middle, at, FLOW.diskwrite, 0.8, i * 0.12 + 0.3);
   }
   for (const card of cards.values()) {
     const at = card.mesh.position.clone();
+    if (!app.show.network) continue;
     for (let i = 0; i < amount(card.received ?? 0); i++) send(at, middle, FLOW.in, 0.8, i * 0.12);
     for (let i = 0; i < amount(card.sent ?? 0); i++) send(middle, at, FLOW.out, 0.8, i * 0.12 + 0.3);
   }
 }
 
-export const graphicsTop = () => graphics ? new THREE.Vector3(0, 2.6, 19) : null;
+export const graphicsTop = () => app.show.power && graphics ? new THREE.Vector3(0, 2.6, 19) : null;
 
 export function animateMachine(now, seconds, camera) {
   const ease = 1 - Math.exp(-seconds * 6);
-  all.visible = app.layers.hardware;
+  for (const [name, group] of Object.entries(groups)) group.visible = name === 'plate' ? app.show.cores || app.show.memory : app.show[name];
   for (const core of cores) {
     if (!core) continue;
     core.load += (core.target - core.load) * ease;
     const height = 0.35 + core.load * 0.07;
     core.tower.scale.y = height;
+    // Split up, the tower itself only remains as a shadow to point at.
+    const splitting = app.show.coretime;
+    core.tower.material.transparent = splitting;
+    core.tower.material.opacity = splitting ? 0.14 : 1;
+    core.tower.material.depthWrite = !splitting;
+    let floor = 0;
+    core.split.forEach((piece, k) => {
+      const tall = (core.detail?.split[k] ?? 0) * 0.07;
+      piece.visible = splitting && tall > 0.02;
+      piece.scale.set(1.05, Math.max(tall, 0.02), 1.05);
+      piece.position.y = floor;
+      floor += tall;
+    });
+    // The temperature cap sits on whatever stands there.
+    if (splitting) core.cap.position.y = floor + 0.04;
+    core.cap.scale.y = splitting ? 0.07 : 0.18;
+    const asleep = Math.max(0, ...(core.detail?.sleep ?? []).slice(-1).map(s => s[1]));
+    core.sleep.visible = app.show.sleep;
+    core.sleep.scale.set(0.12, 0.05 + asleep * 0.025, 0.12);
     core.cap.position.y = height + 0.06;
     core.clock.scale.y = 0.2 + (core.detail?.max ? core.detail.mhz / core.detail.max : 0) * 4;
     const color = heatColor(core.load);
@@ -357,12 +400,13 @@ export function animateMachine(now, seconds, camera) {
     const marked = thing === app.hovered || thing === app.selected;
     // There are many cores; they are only named from close by.
     const named = !thing.name.startsWith('cpu') || camera.position.distanceTo(thing.label.at) < 40;
-    thing.label.wanted = app.layers.hardware && (marked || named);
+    thing.label.wanted = thing.mesh.parent.visible && (marked || named);
     thing.label.element.classList.toggle('marked', marked);
   }
-  cpuLabel.wanted = memoryLabel.wanted = app.layers.hardware;
+  cpuLabel.wanted = app.show.cores;
+  memoryLabel.wanted = app.show.memory;
   for (const text of shareLabels.values()) {
-    if (!app.layers.hardware || camera.position.distanceTo(text.at) > 80) text.wanted = false;
+    if (!app.show.shares || !app.show.memory || camera.position.distanceTo(text.at) > 80) text.wanted = false;
     else if (text.element.textContent) text.wanted = true;
   }
 }

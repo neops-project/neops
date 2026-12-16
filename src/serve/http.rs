@@ -6,10 +6,10 @@ use std::sync::mpsc::{sync_channel, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{detail, Shared};
+use super::{detail, hardware, Shared};
 
 /// The page and its parts, which are built into neops.
-const FILES: [(&str, &str, &str); 9] = [
+const FILES: [(&str, &str, &str); 11] = [
     ("/", "text/html", include_str!("assets/index.html")),
     ("/style.css", "text/css", include_str!("assets/style.css")),
     ("/main.js", SCRIPT, include_str!("assets/main.js")),
@@ -19,6 +19,8 @@ const FILES: [(&str, &str, &str); 9] = [
     ("/traffic.js", SCRIPT, include_str!("assets/traffic.js")),
     ("/hud.js", SCRIPT, include_str!("assets/hud.js")),
     ("/timeline.js", SCRIPT, include_str!("assets/timeline.js")),
+    ("/details.js", SCRIPT, include_str!("assets/details.js")),
+    ("/deep.js", SCRIPT, include_str!("assets/deep.js")),
 ];
 const SCRIPT: &str = "text/javascript";
 const THREE: &str = include_str!("assets/vendor/three.module.min.js");
@@ -173,7 +175,7 @@ pub fn handle(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
             let controls = CONTROLS.replace("from 'three'", "from './three.module.min.js'");
             respond(&mut stream, "200 OK", SCRIPT, &controls)
         }
-        "/events" | "/program" | "/timeline" | "/replay" if !allowed() => {
+        "/events" | "/program" | "/timeline" | "/replay" | "/inventory" if !allowed() => {
             respond(&mut stream, "401 Unauthorized", "text/plain", "")
         }
         "/events" => stream_events(&mut stream, shared),
@@ -183,6 +185,7 @@ pub fn handle(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
             let body = detail::read(&name, &pids);
             respond(&mut stream, "200 OK", json, &body)
         }
+        "/inventory" => respond(&mut stream, "200 OK", json, &hardware::inventory()),
         "/timeline" => {
             let body = shared.timeline(number("after").unwrap_or(0));
             respond(&mut stream, "200 OK", json, &body)

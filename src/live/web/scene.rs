@@ -747,6 +747,9 @@ mod tests {
                 rss_kib: 1000 * pid as u64,
                 threads: 1,
                 state: 'S',
+                read: 0.0,
+                written: 0.0,
+                age: 0,
             })
             .collect();
         world.census(Census {

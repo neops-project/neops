@@ -314,6 +314,10 @@ impl Feed {
                 m.threads.to_string(),
                 json::string(&m.state.to_string()),
                 json::number(*gpu.get(&m.pid).unwrap_or(&0.0)),
+                m.core.to_string(),
+                json::number(m.read),
+                json::number(m.written),
+                m.age.to_string(),
             ])
         }));
         let busiest = programs
@@ -463,6 +467,9 @@ mod tests {
             rss_kib: 100,
             threads: 1,
             state: 'S',
+            read: 0.0,
+            written: 2.0,
+            age: 60,
         }
     }
 
@@ -478,7 +485,10 @@ mod tests {
         };
         let (state, point) = feed.census(census, 1234);
         assert_eq!(point.busiest, ("demo".to_string(), 10.0));
-        assert!(state.contains(r#"[900001,0,5.0,100,1,"S",7.0]"#), "{state}");
+        assert!(
+            state.contains(r#"[900001,0,5.0,100,1,"S",7.0,1,0.0,2.0,60]"#),
+            "{state}"
+        );
         assert!(state.contains(r#""listeners":[["demo",80]]"#), "{state}");
         assert!(
             state.contains(r#""name":"demo","district":"system""#),

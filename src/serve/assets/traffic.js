@@ -93,10 +93,17 @@ export function clearThings() {
   drawLog();
 }
 
+// What the best known ports are used for.
+const SERVICES = {
+  22: 'ssh', 25: 'mail', 53: 'name lookup', 80: 'web', 123: 'time', 143: 'mail', 443: 'secure web', 465: 'mail',
+  587: 'mail', 631: 'printing', 853: 'private name lookup', 993: 'mail', 1883: 'MQTT', 3306: 'MySQL',
+  5222: 'chat', 5228: 'push messages', 5353: 'local names', 5432: 'PostgreSQL', 8080: 'web',
+};
+
 export const describeThing = thing => thing.kind === 'file'
   ? [thing.name, `${bytes(thing.bytes)} moved while watched`, `used by ${[...thing.users].join(', ') || '–'}`]
-  : [thing.name, thing.port ? `port ${thing.port}` : 'another computer', `${bytes(thing.bytes)} while watched`,
-    `talks to ${[...thing.users].join(', ') || '–'}`];
+  : [thing.name, thing.port ? `port ${thing.port}${SERVICES[thing.port] ? ' · ' + SERVICES[thing.port] : ''}` : 'another computer',
+    `${bytes(thing.bytes)} while watched`, `talks to ${[...thing.users].join(', ') || '–'}`];
 
 // ----------------------------------------------------------------- the light
 
@@ -249,7 +256,7 @@ export function happen(event) {
   switch (event.k) {
     case 'read':
     case 'write': {
-      if (!app.layers.files) break;
+      if (!app.show.files) break;
       const file = fileThing(event.t);
       file.mesh.material.color.setHex(FLOW[event.k]);
       file.mesh.material.emissive.setHex(FLOW[event.k]);
@@ -263,23 +270,28 @@ export function happen(event) {
     }
     case 'in':
     case 'out': {
-      if (!app.layers.network) break;
+      if (!app.show.network && !app.show.hosts) break;
       const host = hostThing(event.t);
       Object.assign(host, { heat: 1, port: event.port, bytes: host.bytes + event.b });
       host.users.add(event.p);
-      const gate = app.layers.hardware ? gateway() : null;
+      const gate = gateway();
       const at = host.mesh.position.clone();
       // Through the network card, if it is known.
       const way = gate ? [at, gate, top(program)] : [at, top(program)];
       if (event.k === 'out') way.reverse();
-      for (let leg = 1; leg < way.length; leg++) burst(way[leg - 1], way[leg], 1.15, (leg - 1) * 0.9);
+      // Without the computers shown, the dots only go as far as the network card.
+      if (app.show.network) {
+        for (let leg = 1; leg < way.length; leg++) {
+          if (app.show.hosts || (way[leg] !== at && way[leg - 1] !== at)) burst(way[leg - 1], way[leg], 1.15, (leg - 1) * 0.9);
+        }
+      }
       const verb = event.k === 'in' ? 'receives from' : 'sends to';
       note(event.k, `${event.p} ${verb} ${event.t}:${event.port}  ${bytes(event.b)}`, who);
       break;
     }
     case 'talk': {
       const to = programOf(event.q);
-      for (let i = 0; i < dots(event.b) && concerns && app.layers.links; i++) {
+      for (let i = 0; i < dots(event.b) && concerns && app.show.talk; i++) {
         drive(street(program, to, 0.25), FLOW.talk, 0.9, i * 0.11);
       }
       note('talk', `${event.p} → ${event.q}  ${bytes(event.b)}`, who);
@@ -288,13 +300,13 @@ export function happen(event) {
     case 'diskread':
     case 'diskwrite': {
       const at = driveTop();
-      if (!at || !app.layers.hardware) break;
+      if (!at || !app.show.drive) break;
       if (event.k === 'diskread') burst(at, top(program));
       else burst(top(program), at);
       break;
     }
     case 'signal': {
-      if (!app.layers.signals) break;
+      if (!app.show.signals) break;
       const target = programOf(event.q);
       if (concerns) {
         const particle = send(top(program), top(target), FLOW.signal, 2.4, 0, 2.2);
@@ -306,17 +318,17 @@ export function happen(event) {
       break;
     }
     case 'fork':
-      if (concerns) pulse(program, 0xffffff);
+      if (concerns && app.show.lifecycle) pulse(program, 0xffffff);
       break;
     case 'exec':
       if (event.q && event.q !== event.p) {
-        if (concerns) send(top(programOf(event.q)), top(program), FLOW.exec, 1.4);
+        if (concerns && app.show.lifecycle) send(top(programOf(event.q)), top(program), FLOW.exec, 1.4);
         note('exec', `${event.q} starts ${event.p}`, who);
       }
-      if (concerns) pulse(program, FLOW.exec);
+      if (concerns && app.show.lifecycle) pulse(program, FLOW.exec);
       break;
     case 'exit':
-      if (concerns) pulse(program, 0x7a8499);
+      if (concerns && app.show.lifecycle) pulse(program, 0x7a8499);
       note('exit', `${event.p} ends`, who);
       break;
   }
@@ -325,14 +337,12 @@ export function happen(event) {
 // What the processors and the graphics processor do for the programs.
 export function work() {
   const focus = app.followed;
-  if (!app.layers.cpu) return;
-  const gpu = app.layers.hardware ? graphicsTop() : null;
+  const gpu = app.show.gpuwork ? graphicsTop() : null;
   for (const program of programs.values()) {
     if (focus && program !== focus) continue;
-    if (program.cpu >= 2 && app.layers.hardware) {
-      for (let i = 0; i < Math.min(Math.ceil(program.cpu / 30), 5); i++) {
-        send(coreTop(program.core), top(program), FLOW.cpu, 0.7, i * 0.1, 1);
-      }
+    const core = app.show.cpuwork && program.cpu >= 2 ? coreTop(program.core) : null;
+    if (core) {
+      for (let i = 0; i < Math.min(Math.ceil(program.cpu / 30), 5); i++) send(core, top(program), FLOW.cpu, 0.7, i * 0.1, 1);
     }
     if (program.gpu > 0.2 && gpu) {
       for (let i = 0; i < Math.min(Math.ceil(program.gpu / 15), 5); i++) send(top(program), gpu, FLOW.gpu, 0.9, i * 0.12, 1.2);
@@ -356,7 +366,7 @@ let peers = [];
 
 export function setPeers(found) {
   peers = found;
-  if (app.layers.network) for (const [, address, port] of peers) hostThing(address).port = port;
+  if (app.show.hosts) for (const [, address, port] of peers) hostThing(address).port = port;
 }
 
 function setArcs(lines, pairs) {
@@ -378,11 +388,11 @@ export function drawConnections() {
   for (const [name, address] of peers) {
     const program = programs.get(name);
     const host = hosts.get(address);
-    if (!program || !host || !app.layers.network) continue;
+    if (!program || !host || !app.show.hosts) continue;
     const pair = [top(program), host.mesh.position.clone()];
     host.users.add(name);
     if (program === selected || host === selected) chosen.push(pair);
-    else if (!app.followed) open.push(pair);
+    else if (!app.followed && app.show.connections) open.push(pair);
   }
   // A file shows who has used it.
   if (selected?.kind === 'file' || selected?.kind === 'host') {
@@ -396,9 +406,9 @@ export function drawConnections() {
 }
 
 export function animateTraffic(now, seconds, camera) {
-  filesTitle.wanted = app.layers.files && files.size > 0;
-  hostsTitle.wanted = app.layers.network && hosts.size > 0;
-  for (const [map, lifetime, layer] of [[files, 25000, 'files'], [hosts, 40000, 'network']]) {
+  filesTitle.wanted = app.show.files && files.size > 0;
+  hostsTitle.wanted = app.show.hosts && hosts.size > 0;
+  for (const [map, lifetime, layer] of [[files, 25000, 'files'], [hosts, 40000, 'hosts']]) {
     for (const thing of map.values()) {
       if (app.paused) thing.seen = now;
       const idle = now - thing.seen;
@@ -408,15 +418,23 @@ export function animateTraffic(now, seconds, camera) {
       }
       if (!app.paused) thing.heat *= Math.exp(-seconds * 0.9);
       const marked = thing === app.selected || thing === app.hovered;
-      const shown = app.layers[layer];
+      const shown = app.show[layer];
       thing.mesh.visible = shown;
       if (thing.stem) thing.stem.visible = shown;
       thing.mesh.material.emissiveIntensity = 0.12 + thing.heat * 0.9 + (marked ? 0.7 : 0);
       thing.mesh.material.opacity = Math.max(1 - idle / lifetime, 0.3);
       if (map === hosts) thing.mesh.rotation.y += seconds * 0.7;
       thing.label.at.set(thing.mesh.position.x, thing.mesh.position.y + 0.9, thing.mesh.position.z);
+      if (map === hosts) {
+        const service = app.show.services && SERVICES[thing.port];
+        const text = service ? `${thing.name} · ${service}` : thing.name;
+        if (thing.label.element.textContent !== text) thing.label.element.textContent = text;
+      }
       thing.label.priority = (marked ? 1000 : 0) + thing.heat * 9;
-      thing.label.wanted = shown && (marked || thing.heat > 0.15 || camera.position.distanceTo(thing.mesh.position) < 50);
+      // While a program is looked at, only what concerns it is named.
+      const chosen = app.followed ?? (app.selected?.kind === 'program' ? app.selected : null);
+      thing.label.wanted = shown && (marked || ((!chosen || thing.users.has(chosen.name)) &&
+        (thing.heat > 0.15 || camera.position.distanceTo(thing.mesh.position) < 50)));
       thing.label.element.classList.toggle('marked', marked);
     }
   }

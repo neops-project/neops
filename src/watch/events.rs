@@ -78,6 +78,12 @@ pub struct Member {
     pub threads: u32,
     /// The letter of the state, as in `ps`.
     pub state: char,
+    /// Bytes per second from and to drives; only known for processes that we
+    /// may look into.
+    pub read: f64,
+    pub written: f64,
+    /// Seconds since it started.
+    pub age: u64,
 }
 
 #[derive(Debug, Clone, Default)]

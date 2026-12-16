@@ -15,7 +15,8 @@ export const app = {
   replaying: false,
   paused: false,
   look: 'normal',
-  layers: { files: true, network: true, links: true, cpu: true, signals: true, hardware: true, labels: true, kernel: true },
+  // What is shown; details.js fills this.
+  show: {},
 };
 
 export const FLOW = {
@@ -246,9 +247,12 @@ camera.position.copy(HOME).multiplyScalar(150);
 // Where to stand, looking from `direction`, so that all `corners` are seen
 // between the panels.
 function fit(direction, corners) {
-  const left = document.body.classList.contains('bare') ? 0 : 280;
+  const { ranking, sparks, coreload, readings, events, timeline, legend } = app.show;
+  const panels = ranking || sparks || coreload || readings || events;
+  const left = !panels || document.body.classList.contains('bare') ? 0 : 280;
+  const bottom = (legend ? 28 : 0) + (timeline ? 60 : 0) + 8;
   const [west, east] = [-1 + 2 * (left + 10) / innerWidth, 1 - 20 / innerWidth];
-  const [south, north] = [-1 + 2 * 96 / innerHeight, 1 - 2 * 74 / innerHeight];
+  const [south, north] = [-1 + 2 * bottom / innerHeight, 1 - 2 * 74 / innerHeight];
   const trial = camera.clone();
   trial.clearViewOffset();
   const aim = new THREE.Vector3();
@@ -342,7 +346,7 @@ const projected = new THREE.Vector3();
 
 export function placeLabels() {
   const taken = [];
-  const order = [...labels].filter(one => one.wanted && (app.layers.labels || one.kind === 'zone' || one.priority >= 900));
+  const order = [...labels].filter(one => one.wanted && (app.show.names || one.kind === 'zone' || one.priority >= 900));
   order.sort((a, b) => b.priority - a.priority);
   const shown = new Set();
   for (const one of order) {

@@ -3,7 +3,9 @@
 
 import * as THREE from './three.module.min.js';
 import { app, key, $, renderer, camera, steer, keepOn, view, visit, render, placeLabels, HOME } from './stage.js';
-import { programs, towers, setCity, animateCity, top, drawRoads } from './city.js';
+import { programs, towers, setCity, animateCity, top, drawRoads, drawStrips } from './city.js';
+import { setUpDetails } from './details.js';
+import { pickables as deeper, setDeep, animateDeep } from './deep.js';
 import { pickables as machine, setMachine, animateMachine } from './machine.js';
 import { files, hosts, happen, work, send, setPeers, drawConnections, drawLog, animateTraffic, clearThings } from './traffic.js';
 import { connectTimeline, tell, playOn, draw as drawTimeline } from './timeline.js';
@@ -17,6 +19,7 @@ let framed = false;
 function setState(state, jump = false) {
   setCity(state, jump);
   setMachine(state, jump ? null : send);
+  setDeep(state, !jump);
   setPeers(state.peers);
   remember(state);
   updatePanels(state);
@@ -88,6 +91,12 @@ function connect() {
 
 // ------------------------------------------------------------------ pointing
 
+// Whether a mesh and all that holds it are shown.
+function seen(mesh) {
+  for (let one = mesh; one; one = one.parent) if (!one.visible) return false;
+  return true;
+}
+
 const ray = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 let pressed = null;
@@ -96,7 +105,7 @@ function under(event) {
   pointer.set(event.clientX / innerWidth * 2 - 1, -(event.clientY / innerHeight) * 2 + 1);
   ray.setFromCamera(pointer, camera);
   const meshes = [towers, ...[...programs.values()].map(p => p.plate), ...[...files.values()].map(f => f.mesh),
-    ...[...hosts.values()].map(h => h.mesh), ...(app.layers.hardware ? machine : [])].filter(m => m.visible);
+    ...[...hosts.values()].map(h => h.mesh), ...machine, ...deeper].filter(seen);
   const hit = ray.intersectObjects(meshes, false)[0];
   if (!hit) return null;
   return hit.object.userData.pick ? hit.object.userData.pick(hit.instanceId) ?? null : hit.object.userData.thing;
@@ -142,6 +151,7 @@ function animate(now) {
   if (app.followed) keepOn(top(app.followed), seconds);
   animateCity(now, seconds, camera);
   animateMachine(now, seconds, camera);
+  animateDeep(now, seconds);
   animateTraffic(now, seconds, camera);
   // What is under the pointer changes while the city moves.
   if (moved && !pressed && now - pointed > 80) {
@@ -165,5 +175,14 @@ function animate(now) {
 }
 
 addEventListener('resize', drawTimeline);
+setUpDetails(whole => {
+  drawStrips();
+  drawRoads();
+  drawConnections();
+  drawTimeline();
+  // A level changes how much there is to see, so stand back or come closer.
+  // The buildings need a moment to learn their new size first.
+  if (whole && framed) setTimeout(() => view(HOME, allCorners()), 150);
+});
 connect();
 requestAnimationFrame(animate);

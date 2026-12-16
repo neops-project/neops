@@ -30,10 +30,11 @@ body {
 .label.part { color: #9fb0cf; }
 .label.zone { font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase; color: #9db0d8; background: none; text-shadow: 0 0 3px #000, 0 0 6px #000; }
 .label.strip { font-size: 10px; letter-spacing: 0.06em; text-transform: none; color: #6fe0b8; }
+.label.pid { font-size: 9px; color: #9fb0cf; background: rgba(4, 6, 12, 0.6); padding: 0 2px; }
 .label.signal { color: #fff; background: #c4243d; font-weight: bold; }
-.label.marked { background: #1d4f91; color: #fff; z-index: 2; }
+.label.part.marked, .label.marked { background: #1d4f91; color: #fff; z-index: 2; }
 
-header, footer, #left section, #card, #notice, #timeline, #tip, #results {
+header, footer, #left section, #card, #notice, #timeline, #tip, #results, #menu {
   position: fixed;
   background: rgba(9, 13, 24, 0.84);
   border: 1px solid #1c2842;
@@ -92,7 +93,7 @@ button.on { background: #1d4f91; color: #fff; border-color: #3a7bd0; }
 #left {
   position: fixed;
   top: 66px;
-  bottom: 96px;
+  bottom: calc(var(--foot, 28px) + var(--line, 60px) + 8px);
   left: 8px;
   width: 270px;
   display: flex;
@@ -148,7 +149,7 @@ footer {
 }
 .help { margin-left: auto; color: #56678a; }
 
-#timeline { left: 0; right: 0; bottom: 28px; height: 60px; display: flex; border-width: 1px 0 0; }
+#timeline { left: 0; right: 0; bottom: var(--foot, 28px); height: 60px; display: flex; border-width: 1px 0 0; }
 #timeline .controls { display: flex; flex-wrap: wrap; align-content: center; gap: 4px; width: 190px; padding: 0 10px; }
 #clock { width: 100%; color: #8fa0bf; font-size: 11px; }
 #clock.past { color: #ffcf5e; }
@@ -167,7 +168,7 @@ i.signal { background: #ff2d4f; }
 i.start { background: #ffffff; }
 
 #card {
-  top: 66px; right: 8px; bottom: 96px;
+  top: 66px; right: 8px; bottom: calc(var(--foot, 28px) + var(--line, 60px) + 8px);
   width: 400px;
   max-width: 92vw;
   overflow: auto;
@@ -205,6 +206,28 @@ body.bare #left { display: none; }
   header .row { gap: 8px; padding: 5px 8px; }
   button { padding: 1px 5px; }
 }
+#menu {
+  top: 62px;
+  left: 8px;
+  z-index: 8;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 22px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 80px);
+  overflow: auto;
+  background: rgba(9, 13, 24, 0.96);
+}
+#menu h2 { margin-bottom: 6px; }
+#menu label { display: flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; }
+#menu label:hover { color: #fff; }
+/* What only the higher levels show is told apart by its colour. */
+#menu .from-1 { color: #a9bfe8; }
+#menu .from-2 { color: #d0a9e8; }
+#menu input { accent-color: #3a7bd0; }
+
 @media (max-height: 820px) {
-  #left section:nth-child(3) { display: none; }
+  #cores-box { display: none; }
 }

@@ -69,6 +69,14 @@ struct Known {
     name: String,
     program: String,
     ticks: u64,
+    /// Bytes read from and written to drives so far.
+    io: Option<(u64, u64)>,
+}
+
+/// What `/proc/<pid>/io` says went from and to drives.
+fn parse_io(text: &str) -> Option<(u64, u64)> {
+    let number = |name| field(text, name)?.trim().parse().ok();
+    Some((number("read_bytes")?, number("write_bytes")?))
 }
 
 /// What the open files of all processes tell.
@@ -140,6 +148,16 @@ impl Collector {
             let used = before
                 .as_ref()
                 .map_or(0, |k| stat.ticks.saturating_sub(k.ticks));
+            let io = read_lossy(&format!("/proc/{pid}/io"))
+                .as_deref()
+                .and_then(parse_io);
+            let (read, written) = match (before.as_ref().and_then(|k| k.io), io) {
+                (Some(then), Some(now)) => (
+                    now.0.saturating_sub(then.0) as f64 / elapsed,
+                    now.1.saturating_sub(then.1) as f64 / elapsed,
+                ),
+                _ => (0.0, 0.0),
+            };
             let program = match before {
                 Some(before) => before.program,
                 None if stat.kernel_thread => KERNEL.to_string(),
@@ -155,6 +173,9 @@ impl Collector {
                 rss_kib: stat.pages * page,
                 threads: stat.threads,
                 state: stat.state,
+                read,
+                written,
+                age: (uptime - stat.start as f64 / TICKS_PER_SECOND as f64).max(0.0) as u64,
             });
             known.insert(
                 pid,
@@ -163,6 +184,7 @@ impl Collector {
                     name: stat.name,
                     program,
                     ticks: stat.ticks,
+                    io,
                 },
             );
         }
@@ -450,6 +472,13 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_drive_counters() {
+        let text = "rchar: 9\nread_bytes: 4096\nwrite_bytes: 512\n";
+        assert_eq!(parse_io(text), Some((4096, 512)));
+        assert_eq!(parse_io("rchar: 9\n"), None);
+    }
+
+    #[test]
     fn notices_our_own_reading_of_a_file() {
         use std::io::Read;
         let path = std::env::temp_dir().join(format!("neops-web-{}", std::process::id()));
@@ -463,6 +492,9 @@ mod tests {
             rss_kib: 0,
             threads: 1,
             state: 'S',
+            read: 0.0,
+            written: 0.0,
+            age: 0,
         };
         let mut collector = Collector::new();
         let mut file = fs::File::open(&path).unwrap();

@@ -5,10 +5,24 @@ import { app, key, $, bytes, count, element, shift, visit, view, HOME, ABOVE } f
 import { programs, top, describe, districtTitle, connected, corners, drawRoads } from './city.js';
 import { files, hosts, describeThing, drawConnections, drawLog } from './traffic.js';
 import { points, toggle } from './timeline.js';
+import { setLevel, toggleMenu } from './details.js';
+import { setThreads, findable, driverField } from './deep.js';
 
 // ------------------------------------------------------------------ choosing
 
-export const allCorners = () => [...corners(), [-38, -12], [-38, 12], [39, -13], [39, 13], [0, -28], [0, 27]];
+// The corners of all that is shown, for fitting the view.
+export function allCorners() {
+  const { files, filesystems, hosts, sensors, power, usb, drivers } = app.show;
+  const found = [...corners(), [-15, -12], [15, -12], [-15, 12], [15, 12]];
+  if (files) found.push([-31, -12], [-31, 12]);
+  if (filesystems) found.push([-38, -12], [-38, 12]);
+  if (hosts) found.push([39, -13], [39, 13]);
+  if (sensors) found.push([0, -28]);
+  if (power) found.push([0, 27]);
+  if (usb) found.push([0, 36]);
+  if (drivers) found.push([driverField.x + 19, driverField.z - 17]);
+  return found;
+}
 
 export function positionOf(thing) {
   if (thing.kind === 'program') return top(thing);
@@ -125,7 +139,7 @@ function programCard(program) {
     }
     if (detail.more) parts.push(element('div', `and ${detail.more} more`, 'muted'));
     if (detail.threads.length) parts.push(element('h2', `threads (${detail.threadCount})`));
-    for (const t of detail.threads) parts.push(line(String(t.id), t.name, `${t.seconds}s CPU`));
+    for (const t of detail.threads) parts.push(line(String(t.id), t.name, `cpu${t.core} · ${t.seconds}s`));
     if (detail.files.length) parts.push(element('h2', 'open files'));
     for (const f of detail.files) {
       // The name first, as the end of a long path would be cut off.
@@ -179,7 +193,9 @@ async function refreshCard() {
     const answer = await fetch(`/program?k=${encodeURIComponent(key)}&name=${encodeURIComponent(thing.name)}`);
     if (!answer.ok) return;
     detail = await answer.json();
-    if (app.selected === thing) showCard();
+    if (app.selected !== thing) return;
+    showCard();
+    if (app.show.threads) setThreads(thing, detail.threads);
   } catch { /* A lost connection is shown elsewhere. */ }
 }
 setInterval(refreshCard, 2000);
@@ -309,20 +325,7 @@ export function updatePanels(next) {
   $('count').textContent = `${state.processes.length}`;
 }
 
-// --------------------------------------------------------- switches and looks
-
-const LAYERS = [['files', 'files'], ['network', 'network'], ['links', 'pipes & sockets'], ['cpu', 'CPU work'],
-  ['signals', 'signals'], ['hardware', 'hardware'], ['kernel', 'kernel'], ['labels', 'names']];
-for (const [id, title] of LAYERS) {
-  const button = element('button', title, 'on');
-  button.onclick = () => {
-    app.layers[id] = !app.layers[id];
-    button.classList.toggle('on', app.layers[id]);
-    drawRoads();
-    drawConnections();
-  };
-  $('layers').append(button);
-}
+// --------------------------------------------------------------------- looks
 
 export function setLook(look) {
   app.look = look;
@@ -368,6 +371,7 @@ function matches(text) {
     }
   }
   for (const file of files.values()) if (file.name.toLowerCase().includes(wanted)) add(file, file.name, 'file');
+  for (const [thing, kind] of findable()) if (thing.name.toLowerCase().includes(wanted)) add(thing, thing.name, kind);
   for (const host of hosts.values()) if (host.name.toLowerCase().includes(wanted)) add(host, host.name, 'address');
   return found;
 }
@@ -407,13 +411,16 @@ addEventListener('keydown', event => {
   if (pressed === '0') view(HOME, allCorners());
   else if (pressed === 't') view(ABOVE, allCorners());
   else if (pressed === 'p') bare();
+  else if (pressed === 'd') toggleMenu();
+  else if (['1', '2', '3'].includes(pressed)) setLevel(Number(pressed) - 1);
   else if (pressed === 'f' && app.selected?.kind === 'program') follow(app.selected);
   else if (pressed === 'v') {
     const looks = ['normal', 'thermal', 'night', 'screen'];
     setLook(looks[(looks.indexOf(app.look) + 1) % looks.length]);
   } else if (pressed === '/') { event.preventDefault(); $('search').focus(); }
   else if (pressed === 'escape') {
-    if (app.followed) follow(app.followed);
+    if (!$('menu').hidden) toggleMenu(false);
+    else if (app.followed) follow(app.followed);
     else select(null);
   } else if (pressed === ' ') { event.preventDefault(); toggle(); }
 });

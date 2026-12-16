@@ -141,7 +141,7 @@ function createProgram(name, districtName, group) {
   scene.add(plate, rim);
   const program = {
     kind: 'program', name, plate, rim, cpu: 0, rss: 0, count: 0, gpu: 0, threads: 0, service: '', core: 0,
-    heat: 1, tall: 0.5, seen: performance.now(), ghost: true, ports: [], processes: [], label: label(name, '', 1),
+    heat: 1, tall: 0.5, tallest: 0.5, whole: 0.5, seen: performance.now(), ghost: true, ports: [], processes: [], label: label(name, '', 1),
   };
   plate.userData.thing = program;
   settle(program, districtName, group);
@@ -198,14 +198,14 @@ export function setCity(state, jump) {
     });
   }
   const alive = new Set();
-  for (const [pid, index, cpu, rss, threads, status, gpu] of state.processes) {
+  for (const [pid, index, cpu, rss, threads, status, gpu, core, read, written, age] of state.processes) {
     const program = programs.get(names[index]);
     let one = processes.get(pid);
     if (!one || one.program !== program) {
       one = { kind: 'process', pid, program, h: jump ? null : 0.01 };
       processes.set(pid, one);
     }
-    Object.assign(one, { cpu, rss, threads, state: status, gpu });
+    Object.assign(one, { cpu, rss, threads, state: status, gpu, core, read, written, age });
     program.processes.push(one);
     program.gpu += gpu;
     program.threads += threads;
@@ -228,7 +228,7 @@ const stripLines = segments(0x7dffd0, 0.8);
 const stripNames = new Map();
 
 // A frame and a name around the strips of each group.
-function drawStrips() {
+export function drawStrips() {
   const district = DISTRICTS.apps;
   const points = [];
   const named = new Set();
@@ -244,6 +244,9 @@ function drawStrips() {
     if (named.has(group)) continue;
     named.add(group);
     if (!stripNames.has(group)) stripNames.set(group, label(group, 'zone strip', 60));
+    const members = [...programs.values()].filter(p => p.group === group);
+    stripNames.get(group).element.textContent = app.show.totals
+      ? `${group} · ${members.length} · ${bytes(members.reduce((sum, p) => sum + p.rss, 0) * 1024)}` : group;
     stripNames.get(group).at.set((x[0] + x[1]) / 2, 0.2, district.front * (STARTZ - SPACING / 2 + district.extent[1] * SPACING + 0.9));
   }
   for (const [group, text] of stripNames) {
@@ -271,7 +274,10 @@ function arrange(program) {
     one.h ??= one.goal;
     tallest = Math.max(tallest, one.goal);
   });
-  program.tall = tallest;
+  program.tallest = tallest;
+  // As one building, it stands for all of them together.
+  program.whole = kernel ? 0.4 + Math.min(program.cpu * 0.05, 3) : Math.min(0.35 + Math.sqrt(program.rss / 1024) * 0.36, 18);
+  program.one ??= program.whole;
   if (kernel) {
     const side = Math.max(columns * KERNEL_CELL + 1, 6);
     program.plate.scale.set(side, 1, side);
@@ -381,6 +387,13 @@ export function animateCity(now, seconds, camera) {
   const selected = app.selected?.kind === 'process' ? app.selected.program : app.selected;
   const hovered = app.hovered?.kind === 'process' ? app.hovered.program : app.hovered;
 
+  const each = app.show.processes;
+  const windows = app.show.windows;
+  const { floor, border, label: title } = DISTRICTS.kernel;
+  floor.visible = border.visible = title.wanted = app.show.kernel && DISTRICTS.kernel.extent[0] > 3;
+  stripLines.visible = app.show.strips;
+  for (const text of stripNames.values()) text.wanted = app.show.strips;
+
   let n = 0;
   let masts = 0;
   let rings = 0;
@@ -394,13 +407,28 @@ export function animateCity(now, seconds, camera) {
       continue;
     }
     if (!app.paused) program.heat *= Math.exp(-seconds * 1.6);
-    const hidden = program.district === 'kernel' && !app.layers.kernel;
+    const hidden = program.district === 'kernel' && !app.show.kernel;
+    program.tall = each ? program.tallest : program.whole;
     program.plate.visible = program.rim.visible = !hidden;
     const marked = program === selected || program === hovered || program === focus;
     const dim = focus && program !== focus;
     program.plate.material.opacity = marked ? 0.32 : 0.07 + Math.min(program.cpu / 200, 0.25) + program.heat * 0.08;
     program.rim.material.opacity = marked ? 1 : dim ? 0.08 : 0.3 + program.heat * 0.25;
-    if (!hidden) {
+    if (!hidden && !each && n < CAPACITY) {
+      // One building for the whole program.
+      program.one += (program.whole - program.one) * ease;
+      const wide = program.district === 'kernel' ? program.plate.scale.x * 0.9 : LOT * 0.74;
+      place.makeScale(wide, Math.max(program.one, 0.02), wide).setPosition(program.x, 0.03, program.z);
+      towers.setMatrixAt(n, place);
+      const cpu = Math.min(program.cpu / 100, 1);
+      paint.copy(program.color).lerp(HOT, Math.min(cpu * 1.6, 1));
+      tint.setXYZ(n, paint.r, paint.g, paint.b);
+      const lit = windows ? Math.min(0.05 + cpu * 0.9 + Math.log2(program.threads + 1) * 0.022, 0.95) : 0;
+      info.setXYZW(n, cpu, lit, marked ? 1 : dim ? -1 : 0, program.heat);
+      seed.setX(n, (program.slot?.column ?? 0) * 17 + (program.slot?.row ?? 0));
+      drawn[n++] = program;
+    }
+    if (!hidden && each) {
       for (const one of program.processes) {
         if (n >= CAPACITY) break;
         one.h += (one.goal - one.h) * ease;
@@ -414,17 +442,17 @@ export function animateCity(now, seconds, camera) {
         tint.setXYZ(n, paint.r, paint.g, paint.b);
         const lit = Math.min(0.05 + cpu * 0.9 + Math.log2(one.threads + 1) * 0.022 + (one.state === 'R' ? 0.25 : 0), 0.95);
         const picked = one === app.hovered || one === app.selected;
-        info.setXYZW(n, cpu, lit, picked || (marked && !app.selected?.pid) ? 1 : dim ? -1 : 0, program.heat);
+        info.setXYZW(n, cpu, windows ? lit : 0, picked || (marked && !app.selected?.pid) ? 1 : dim ? -1 : 0, program.heat);
         seed.setX(n, (one.pid % 997) * 1.37);
         drawn[n++] = one;
       }
     }
-    if (!hidden && program.gpu > 0.2 && rings < 100) {
+    if (app.show.graphics && !hidden && program.gpu > 0.2 && rings < 100) {
       place.makeRotationY(now / 900).setPosition(program.x, program.tall + 0.7, program.z);
       halos.setMatrixAt(rings++, place);
     }
     const near = camera.position.distanceTo(top(program)) < 46;
-    if (program.ports.length && !hidden && app.layers.network && masts < 400) {
+    if (program.ports.length && !hidden && app.show.ports && masts < 400) {
       const height = program.tall + 2.2;
       const x = program.x - LOT / 2 + 0.25;
       const z = program.z - LOT / 2 + 0.25;
@@ -486,7 +514,7 @@ export function drawRoads() {
     if (!one || !other) continue;
     const path = street(one, other);
     const into = one === chosen || other === chosen ? bright : faint;
-    if (into === faint && (!app.layers.links || app.followed)) continue;
+    if (into === faint && (!app.show.streets || app.followed)) continue;
     for (let i = 1; i < path.length; i++) into.push(path[i - 1], path[i]);
   }
   setSegments(streets, faint);
@@ -506,8 +534,9 @@ export const districtTitle = program => DISTRICTS[program.district].title;
 // The corners of everything, for fitting the view.
 export function corners() {
   const found = [];
-  for (const { floor } of Object.values(DISTRICTS)) {
-    if (!floor.visible) continue;
+  for (const district of Object.values(DISTRICTS)) {
+    const floor = district.floor;
+    if (!floor.visible || (district === DISTRICTS.kernel && !app.show.kernel)) continue;
     for (const x of [-0.5, 0.5]) {
       for (const z of [-0.5, 0.5]) found.push([floor.position.x + x * floor.scale.x, floor.position.z + z * floor.scale.z]);
     }

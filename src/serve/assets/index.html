@@ -26,7 +26,8 @@
     <span id="link" class="chip warn">connecting</span>
   </div>
   <div class="row">
-    <span class="group" id="layers"></span>
+    <span class="group" id="levels"></span>
+    <span class="group"><button id="choose" title="key D">details ▾</button></span>
     <span class="group" id="looks"></span>
     <span class="group">
       <button id="reset" title="key 0">whole city</button>
@@ -41,15 +42,17 @@
   </div>
 </header>
 
+<div id="menu" hidden></div>
+
 <aside id="left">
-  <section>
+  <section id="ranking-box">
     <h2>busiest <span class="tabs"><button id="by-cpu" class="on">CPU</button><button id="by-memory">memory</button></span></h2>
     <div id="ranking"></div>
   </section>
-  <section><h2>last minutes</h2><div id="sparks"></div></section>
-  <section><h2>processors</h2><canvas id="cores" width="250" height="48"></canvas></section>
-  <section><h2>machine</h2><div id="hardware"></div></section>
-  <section class="grow"><h2 id="log-title">events</h2><ul id="log"></ul></section>
+  <section id="sparks-box"><h2>last minutes</h2><div id="sparks"></div></section>
+  <section id="cores-box"><h2>processors</h2><canvas id="cores" width="250" height="48"></canvas></section>
+  <section id="readings-box"><h2>machine</h2><div id="hardware"></div></section>
+  <section id="events-box" class="grow"><h2 id="log-title">events</h2><ul id="log"></ul></section>
 </aside>
 
 <aside id="card" hidden></aside>

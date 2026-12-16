@@ -9,7 +9,7 @@ use crate::{files, sockets};
 const PROCESSES: usize = 40;
 const FILES: usize = 60;
 const CONNECTIONS: usize = 60;
-const THREADS: usize = 24;
+const THREADS: usize = 48;
 
 /// Where a link such as `/proc/<pid>/cwd` leads; empty if we may not look.
 fn link(pid: u32, name: &str) -> String {
@@ -17,8 +17,17 @@ fn link(pid: u32, name: &str) -> String {
         .map_or_else(|_| String::new(), |path| sanitize(&path.to_string_lossy()))
 }
 
-/// The name and CPU time in ticks of each thread of a process.
-fn threads(pid: u32) -> Vec<(u32, String, u64)> {
+struct Thread {
+    id: u32,
+    name: String,
+    /// CPU time used so far.
+    ticks: u64,
+    state: String,
+    /// The processor it last ran on.
+    core: u64,
+}
+
+fn threads(pid: u32) -> Vec<Thread> {
     let Ok(entries) = fs::read_dir(format!("/proc/{pid}/task")) else {
         return Vec::new();
     };
@@ -30,8 +39,13 @@ fn threads(pid: u32) -> Vec<(u32, String, u64)> {
             let (open, close) = (stat.find('(')?, stat.rfind(')')?);
             let fields: Vec<&str> = stat.get(close + 1..)?.split_whitespace().collect();
             let ticks = |i: usize| fields.get(i)?.parse::<u64>().ok();
-            let name = sanitize(stat.get(open + 1..close)?);
-            Some((id, name, ticks(11)? + ticks(12)?))
+            Some(Thread {
+                id,
+                name: sanitize(stat.get(open + 1..close)?),
+                ticks: ticks(11)? + ticks(12)?,
+                state: fields.first()?.to_string(),
+                core: ticks(36)?,
+            })
         })
         .collect()
 }
@@ -73,21 +87,23 @@ pub fn read(name: &str, pids: &[u32]) -> String {
             ])
         });
 
-    let mut busy: Vec<(u32, String, u64)> = processes
+    let mut busy: Vec<Thread> = processes
         .iter()
         .take(PROCESSES)
         .flat_map(|p| threads(p.pid))
         .collect();
     let thread_count = busy.len();
-    busy.sort_by_key(|t| std::cmp::Reverse(t.2));
-    let busy = busy.into_iter().take(THREADS).map(|(id, name, ticks)| {
+    busy.sort_by_key(|t| std::cmp::Reverse(t.ticks));
+    let busy = busy.into_iter().take(THREADS).map(|t| {
         json::object(&[
-            ("id", id.to_string()),
-            ("name", json::string(&name)),
+            ("id", t.id.to_string()),
+            ("name", json::string(&t.name)),
             (
                 "seconds",
-                json::number(ticks as f64 / TICKS_PER_SECOND as f64),
+                json::number(t.ticks as f64 / TICKS_PER_SECOND as f64),
             ),
+            ("state", json::string(&t.state)),
+            ("core", t.core.to_string()),
         ])
     });
 
