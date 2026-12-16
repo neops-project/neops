@@ -13,6 +13,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use super::inspect::Sockets;
+use super::relations::Moved;
 use super::{calls, json};
 use crate::process::{field, read_lossy, sanitize};
 
@@ -66,6 +67,8 @@ struct Log {
     calls: HashMap<&'static str, u64>,
     /// Events the kernel had to drop.
     missed: u64,
+    /// Bytes sent and received through each pipe and socket, by its number.
+    moved: Moved,
 }
 
 impl Log {
@@ -346,6 +349,14 @@ impl Drop for Instance {
     }
 }
 
+/// The number of the pipe or socket behind a descriptor.
+fn inode(thread: u32, fd: u64) -> Option<u64> {
+    let link = fs::read_link(format!("/proc/{thread}/fd/{fd}")).ok()?;
+    let link = link.to_string_lossy();
+    let inside = link.split_once(":[")?.1.strip_suffix(']')?;
+    inside.parse().ok()
+}
+
 /// Whether a number is a thread of the process, and its name.
 fn born(process: u32, child: u64) -> (bool, String) {
     let status = read_lossy(&format!("/proc/{child}/status")).unwrap_or_default();
@@ -448,6 +459,16 @@ fn follow(
                     let child = |id| born(pid, id);
                     let done = deed(call, arguments, result, name.as_deref(), &target, &child);
                     if let Some(deed) = done {
+                        if deed.bytes > 0 && matches!(deed.kind, "pipe" | "local") {
+                            if let Some(inode) = inode(thread, arguments[0]) {
+                                let total = log.moved.entry(inode).or_default();
+                                if matches!(deed.verb, "wrote" | "sent to") {
+                                    total.0 += deed.bytes;
+                                } else {
+                                    total.1 += deed.bytes;
+                                }
+                            }
+                        }
                         log.add(at, deed);
                     }
                     opened.note(call, arguments, result, name.as_deref());
@@ -496,6 +517,12 @@ impl Story {
     /// Whether it still runs.
     pub fn running(&self) -> bool {
         self.thread.as_ref().is_some_and(|t| !t.is_finished())
+    }
+
+    /// What went through each pipe and socket since this began.
+    pub fn moved(&self) -> Moved {
+        let log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
+        log.moved.clone()
     }
 
     /// The newest entries, and the calls made since the last time.
@@ -603,26 +630,13 @@ mod tests {
         );
     }
 
-    /// The whole way from the kernel's lines to the entries.
-    #[test]
-    #[cfg(target_arch = "x86_64")]
-    fn follows_a_trace() {
+    type Shared = Arc<(Mutex<Log>, Mutex<Instant>, AtomicBool)>;
+
+    /// Follows the lines of a made-up trace, as if this process had made them.
+    fn run(lines: &str, name: &str) -> Shared {
         let me = std::process::id();
-        let line = |event: &str| format!("  test-{me} [000] .....  1.0: {event}\n");
-        // openat, read and close; no descriptor 900 exists to be looked up.
-        let trace = [
-            "sys_enter: NR 257 (ffffff9c, 7f00, 0, 0, 0, 0)",
-            "sys_openat(dfd: AT_FDCWD, filename: 0x7f00 \"/etc/made-up\", flags: 0)",
-            "sys_exit: NR 257 = 900",
-            "sys_enter: NR 0 (384, 7f00, 1000, 0, 0, 0)",
-            "sys_exit: NR 0 = 100",
-            "sys_enter: NR 3 (384, 0, 0, 0, 0, 0)",
-            "sys_exit: NR 3 = 0",
-            "sys_enter: NR 0 (384, 7f00, 1000, 0, 0, 0)",
-            "sys_exit: NR 0 = 5",
-        ];
-        let path = std::env::temp_dir().join(format!("neops-trace-{me}"));
-        fs::write(&path, trace.map(line).concat()).unwrap();
+        let path = std::env::temp_dir().join(format!("neops-trace-{name}-{me}"));
+        fs::write(&path, lines).unwrap();
         let instance = Instance {
             directory: path.with_extension("none"),
             pipe: Some(File::open(&path).unwrap()),
@@ -647,6 +661,28 @@ mod tests {
         shared.2.store(true, Ordering::Relaxed);
         thread.join().unwrap();
         fs::remove_file(&path).unwrap();
+        shared
+    }
+
+    /// The whole way from the kernel's lines to the entries.
+    #[test]
+    #[cfg(target_arch = "x86_64")]
+    fn follows_a_trace() {
+        let me = std::process::id();
+        let line = |event: &str| format!("  test-{me} [000] .....  1.0: {event}\n");
+        // openat, read and close; no descriptor 900 exists to be looked up.
+        let trace = [
+            "sys_enter: NR 257 (ffffff9c, 7f00, 0, 0, 0, 0)",
+            "sys_openat(dfd: AT_FDCWD, filename: 0x7f00 \"/etc/made-up\", flags: 0)",
+            "sys_exit: NR 257 = 900",
+            "sys_enter: NR 0 (384, 7f00, 1000, 0, 0, 0)",
+            "sys_exit: NR 0 = 100",
+            "sys_enter: NR 3 (384, 0, 0, 0, 0, 0)",
+            "sys_exit: NR 3 = 0",
+            "sys_enter: NR 0 (384, 7f00, 1000, 0, 0, 0)",
+            "sys_exit: NR 0 = 5",
+        ];
+        let shared = run(&trace.map(line).concat(), "files");
         let log = shared.0.lock().unwrap();
         let found: Vec<(&str, &str, u64)> = log
             .entries
@@ -663,6 +699,27 @@ mod tests {
             ]
         );
         assert_eq!(log.calls["read"], 2);
+    }
+
+    #[test]
+    #[cfg(target_arch = "x86_64")]
+    fn counts_what_goes_through_local_sockets() {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::net::UnixStream;
+        let me = std::process::id();
+        let (a, _b) = UnixStream::pair().unwrap();
+        let fd = a.as_raw_fd();
+        let line = |event: String| format!("  test-{me} [000] .....  1.0: {event}\n");
+        // write and read on it.
+        let trace = [
+            format!("sys_enter: NR 1 ({fd:x}, 0, 0, 0, 0, 0)"),
+            "sys_exit: NR 1 = 7".to_string(),
+            format!("sys_enter: NR 0 ({fd:x}, 0, 0, 0, 0, 0)"),
+            "sys_exit: NR 0 = 3".to_string(),
+        ];
+        let shared = run(&trace.map(line).concat(), "sockets");
+        let log = shared.0.lock().unwrap();
+        assert_eq!(log.moved[&inode(me, fd as u64).unwrap()], (7, 3));
     }
 
     #[test]

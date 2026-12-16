@@ -5,13 +5,18 @@
 mod calls;
 mod detail;
 mod feed;
+mod flame;
 mod hardware;
 mod history;
 mod http;
 mod inspect;
 mod json;
 mod kmsg;
+mod relations;
+mod rights;
+mod space;
 mod story;
+mod symbols;
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -28,6 +33,7 @@ use crate::process;
 use crate::watch::events::{Event, Message};
 use crate::watch::{collect, kernel};
 use feed::Feed;
+use flame::Flame;
 use history::{History, Kind};
 use story::Story;
 
@@ -47,6 +53,8 @@ pub struct Shared {
     root: bool,
     /// The tracing of the process that is looked at, in root mode.
     story: Mutex<Option<Story>>,
+    /// The sampling for the flame graph of that process.
+    flame: Mutex<Option<Flame>>,
     /// Which sources work, and the latest state of the machine.
     latest: Mutex<(Arc<str>, Option<Arc<str>>)>,
     viewers: Mutex<Vec<SyncSender<Arc<str>>>>,
@@ -60,6 +68,17 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// One message of an event stream.
 fn framed(name: &str, data: &str) -> Arc<str> {
     format!("event: {name}\ndata: {data}\n\n").into()
+}
+
+/// What the inspector wants to know besides the basics.
+pub struct Asked {
+    /// The history is wanted from after this moment.
+    pub after: u64,
+    /// `map`, `relations`, `rights` or nothing.
+    pub view: String,
+    /// Whether to sample for the flame graph, and whether to start over.
+    pub sample: bool,
+    pub restart: bool,
 }
 
 impl Shared {
@@ -92,12 +111,12 @@ impl Shared {
 
     /// Everything about one process: what it is doing, what it has done and,
     /// in root mode, what it does from call to call.
-    fn inspect(&self, pid: u32, after: u64) -> String {
+    fn inspect(&self, pid: u32, asked: &Asked) -> String {
         let Some(mut fields) = inspect::read(pid) else {
             return json::object(&[("gone", "true".to_string())]);
         };
         fields.push(("t", self.now().to_string()));
-        fields.push(("history", lock(&self.history).process(pid, after)));
+        fields.push(("history", lock(&self.history).process(pid, asked.after)));
         if self.root {
             let mut story = lock(&self.story);
             if !story.as_ref().is_some_and(|s| s.pid == pid && s.running()) {
@@ -110,6 +129,35 @@ impl Shared {
             }
             if let Some(story) = story.as_mut() {
                 fields.push(("story", story.read()));
+            }
+        }
+        match asked.view.as_str() {
+            "map" => fields.push(("map", space::read(pid))),
+            "relations" => {
+                let story = lock(&self.story);
+                let moved = story
+                    .as_ref()
+                    .filter(|s| s.pid == pid)
+                    .map(Story::moved)
+                    .unwrap_or_default();
+                drop(story);
+                fields.push(("relations", relations::read(pid, &moved)));
+            }
+            "rights" => fields.push(("rights", rights::read(pid))),
+            _ => {}
+        }
+        if asked.sample {
+            let mut flame = lock(&self.flame);
+            let same = flame.as_ref().is_some_and(|f| f.pid == pid && f.running());
+            if !same || asked.restart {
+                *flame = None;
+                match Flame::start(pid, self.root) {
+                    Ok(started) => *flame = Some(started),
+                    Err(e) => fields.push(("unsampled", json::string(&flame::refusal(&e)))),
+                }
+            }
+            if let Some(flame) = flame.as_ref() {
+                fields.push(("flame", flame.read()));
             }
         }
         json::object(&fields)
@@ -241,6 +289,7 @@ pub fn run(port: u16) -> io::Result<()> {
         started: Instant::now(),
         root,
         story: Mutex::default(),
+        flame: Mutex::default(),
         latest: Mutex::new((framed("hello", &hello), None)),
         viewers: Mutex::default(),
     });
@@ -302,6 +351,7 @@ pub fn run(port: u16) -> io::Result<()> {
     stop.store(true, Ordering::Relaxed);
     // Removes the call tracing, if a process is being looked at.
     lock(&shared.story).take();
+    lock(&shared.flame).take();
     for thread in threads {
         let _ = thread.join();
     }

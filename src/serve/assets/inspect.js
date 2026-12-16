@@ -2,9 +2,11 @@
 // now, what the process has been doing, and how it has run.
 
 import { app, key, $, bytes, element } from './stage.js';
+import { drawMap, drawRelations, drawRights, forgetViews } from './views.js';
+import { drawFlame, forgetFlame } from './flame.js';
 
 // How long ago something was.
-const ago = seconds => seconds < 1 ? 'now' : seconds < 90 ? `${Math.round(seconds)}s` : seconds < 5400
+export const ago = seconds => seconds < 1 ? 'now' : seconds < 90 ? `${Math.round(seconds)}s` : seconds < 5400
   ? `${Math.round(seconds / 60)}m` : seconds < 172800 ? `${Math.round(seconds / 3600)}h` : `${Math.round(seconds / 86400)}d`;
 
 // ---------------------------------------------------------------- in words
@@ -71,6 +73,18 @@ let before = null;
 let times = new Map();
 let asked = 0;
 let timer = null;
+// Which page is shown, what the others last got, and whether stacks are being
+// sampled, which goes on once their page has been opened.
+let tab = 'overview';
+let extra = {};
+let drawn = {};
+let fetched = 0;
+let sampling = false;
+let restart = false;
+
+const PAGES = [['overview', 'what it does'], ['map', 'memory'], ['relations', 'relations'], ['rights', 'permissions'], ['flame', 'processor time']];
+// The pages that are read from the server only while shown.
+const VIEWS = ['map', 'relations', 'rights'];
 
 function forget() {
   data = null;
@@ -79,6 +93,27 @@ function forget() {
   changes = [];
   before = null;
   times = new Map();
+  extra = {};
+  drawn = {};
+  fetched = 0;
+  sampling = tab === 'flame';
+  restart = false;
+  forgetViews();
+  forgetFlame();
+}
+
+function show(next) {
+  tab = next;
+  if (tab === 'flame') sampling = true;
+  drawn = {};
+  for (const [id] of PAGES) {
+    $(`page-${id}`).hidden = id !== tab;
+    $(`tab-${id}`).classList.toggle('on', id === tab);
+  }
+  render();
+  // Not to wait for the next round.
+  fetched = 0;
+  poll();
 }
 
 export function inspect(next, remember = true) {
@@ -99,6 +134,7 @@ export function inspect(next, remember = true) {
 export function closeInspector() {
   pid = null;
   trail = [];
+  tab = 'overview';
   forget();
   app.inspecting = false;
   $('inspector').hidden = true;
@@ -113,6 +149,7 @@ function back() {
 
 export function inspectorKey(event) {
   if (event.key === 'Escape') closeInspector();
+  else if (PAGES[event.key - 1]) show(PAGES[event.key - 1][0]);
   else if (event.key === 'Backspace') back();
   else if (event.key === ' ') {
     event.preventDefault();
@@ -125,9 +162,17 @@ async function poll() {
   if (paused || document.hidden || pid === null) return;
   const mine = pid;
   const after = samples.length ? samples[samples.length - 1][0] : 0;
+  let more = '';
+  // These change slowly and cost more to read.
+  if (VIEWS.includes(tab) && (!extra[tab] || performance.now() - fetched > 2800)) {
+    fetched = performance.now();
+    more = `&view=${tab}`;
+  }
+  if (sampling) more += `&sample=1${restart ? '&restart=1' : ''}`;
+  restart = false;
   let found;
   try {
-    const answer = await fetch(`/inspect?k=${encodeURIComponent(key)}&pid=${mine}&after=${after}`);
+    const answer = await fetch(`/inspect?k=${encodeURIComponent(key)}&pid=${mine}&after=${after}${more}`);
     if (!answer.ok) return;
     found = await answer.json();
   } catch { return; }
@@ -149,6 +194,8 @@ async function poll() {
     times.set(thread[0], thread[3]);
   }
   compare(found);
+  for (const name of [...VIEWS, 'flame']) if (found[name]) extra[name] = found[name];
+  if (found.flame || found.unsampled) extra.unsampled = found.unsampled;
   data = found;
   samples.push(...found.history);
   while (samples.length && samples[0][0] < found.t - 15 * 60 * 1000) samples.shift();
@@ -210,6 +257,19 @@ function build() {
     box.append(body);
     return box;
   };
+  const pages = element('nav');
+  PAGES.forEach(([id, title], n) => {
+    const button = element('button', title);
+    button.id = `tab-${id}`;
+    button.title = `key ${n + 1}`;
+    button.onclick = () => show(id);
+    pages.append(button);
+  });
+  const page = id => {
+    const made = element('div', undefined, 'page');
+    made.id = `page-${id}`;
+    return made;
+  };
   const middle = element('div', undefined, 'middle');
   const story = part('story', '');
   const head = element('h2');
@@ -238,8 +298,10 @@ function build() {
   }
   const top = element('div', undefined, 'top');
   top.id = 'inspect-top';
-  $('inspector').replaceChildren(top, middle, course);
-  render();
+  const overview = page('overview');
+  overview.append(middle, course);
+  $('inspector').replaceChildren(top, pages, overview, ...PAGES.slice(1).map(p => page(p[0])));
+  show(tab);
 }
 
 function chip(text, id, title) {
@@ -426,10 +488,26 @@ function render() {
   if (pid === null) return;
   drawTop();
   if (!data) return;
-  drawNow();
-  drawStory();
-  drawHolds();
-  drawCourse();
+  if (tab === 'overview') {
+    drawNow();
+    drawStory();
+    drawHolds();
+    drawCourse();
+    return;
+  }
+  const box = $(`page-${tab}`);
+  if (tab === 'flame') {
+    drawFlame(box, extra.flame, extra.unsampled, app.mode, () => { restart = true; delete extra.flame; poll(); });
+    return;
+  }
+  // Only redrawn when something changed, so that it holds still.
+  const state = JSON.stringify(extra[tab] ?? null);
+  if (drawn[tab] === state) return;
+  drawn[tab] = state;
+  if (!extra[tab]) box.replaceChildren(element('p', 'reading…', 'muted'));
+  else if (tab === 'map') drawMap(box, extra.map);
+  else if (tab === 'relations') drawRelations(box, extra.relations, data, app.mode, inspect);
+  else drawRights(box, extra.rights, pid);
 }
 
-addEventListener('resize', render);
+addEventListener('resize', () => { drawn = {}; render(); });

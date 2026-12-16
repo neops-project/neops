@@ -222,7 +222,7 @@ fn thread_json(pid: u32, t: &Thread, sockets: &Sockets) -> String {
     ])
 }
 
-fn comm(pid: u32) -> String {
+pub fn comm(pid: u32) -> String {
     sanitize(
         read_lossy(&format!("/proc/{pid}/comm"))
             .unwrap_or_default()

@@ -223,7 +223,10 @@ present, not for the past.
 ### Inspecting a process
 
 Select a program and press `I`, use `inspect` on its card, or click one of its
-processes there. The inspector covers the city and shows:
+processes there. The inspector covers the city. It has five pages, also on the
+keys `1` to `5`.
+
+**What it does**
 
 - **right now**: what each thread is doing, in words
 - **live story** (root mode): every file opened, read or written, data sent and
@@ -232,6 +235,29 @@ processes there. The inspector covers the city and shows:
 - **holds open**: connections, files, pipes and devices
 - the course of its processor, memory, drive and network use over the last
   minutes, and the processes that started it and that it started
+
+**Memory** cuts the process into floors, each as high as its share of what is in
+RAM: code, libraries, data, heap, stacks and more, with what was swapped out in
+the basement. Click a floor to see the files on it.
+
+**Relations** shows the processes above and below it, and a picture of those it
+exchanges data with: other programs by pipes, local sockets and connections,
+and addresses elsewhere. Network bytes are counted since each connection began.
+The kernel keeps no count for pipes and local sockets; root mode counts them
+while the inspector is open.
+
+**Permissions** says in short sentences who it runs as, what special rights it
+has, how it is fenced in and how close it is to its limits. Of the environment
+only the names are sent to the page; a value is fetched when you press `show`.
+
+**Processor time** is a flame graph. neops looks at the stacks of its running
+threads 99 times a second (`perf_event_open`, no other tool needed) from the
+moment the page is first opened. In user mode that works for your own processes
+and shows the program's side; root mode also shows the kernel's. Function names
+come from the program and library files, and from their debug packages if
+installed (such as `libc6-dbg`). Programs without names show only the file, and
+for Python, JavaScript and the like you see the interpreter. Programs built
+without frame pointers have shallow or broken stacks.
 
 For the live story neops follows that one process with the kernel's tracing.
 The process is not stopped, and only names, addresses and sizes are kept, never

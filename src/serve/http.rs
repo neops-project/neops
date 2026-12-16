@@ -6,10 +6,10 @@ use std::sync::mpsc::{sync_channel, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{detail, hardware, Shared};
+use super::{detail, hardware, rights, Asked, Shared};
 
 /// The page and its parts, which are built into neops.
-const FILES: [(&str, &str, &str); 12] = [
+const FILES: [(&str, &str, &str); 14] = [
     ("/", "text/html", include_str!("assets/index.html")),
     ("/style.css", "text/css", include_str!("assets/style.css")),
     ("/main.js", SCRIPT, include_str!("assets/main.js")),
@@ -22,6 +22,8 @@ const FILES: [(&str, &str, &str); 12] = [
     ("/details.js", SCRIPT, include_str!("assets/details.js")),
     ("/deep.js", SCRIPT, include_str!("assets/deep.js")),
     ("/inspect.js", SCRIPT, include_str!("assets/inspect.js")),
+    ("/views.js", SCRIPT, include_str!("assets/views.js")),
+    ("/flame.js", SCRIPT, include_str!("assets/flame.js")),
 ];
 const SCRIPT: &str = "text/javascript";
 const THREE: &str = include_str!("assets/vendor/three.module.min.js");
@@ -177,6 +179,7 @@ pub fn handle(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
             respond(&mut stream, "200 OK", SCRIPT, &controls)
         }
         "/events" | "/program" | "/timeline" | "/replay" | "/inventory" | "/inspect"
+        | "/variable"
             if !allowed() =>
         {
             respond(&mut stream, "401 Unauthorized", "text/plain", "")
@@ -192,8 +195,22 @@ pub fn handle(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
             let Some(pid) = number("pid").and_then(|p| u32::try_from(p).ok()) else {
                 return respond(&mut stream, "400 Bad Request", "text/plain", "");
             };
-            let body = shared.inspect(pid, number("after").unwrap_or(0));
+            let asked = Asked {
+                after: number("after").unwrap_or(0),
+                view: value(&request.query, "view").unwrap_or_default(),
+                sample: number("sample") == Some(1),
+                restart: number("restart") == Some(1),
+            };
+            let body = shared.inspect(pid, &asked);
             respond(&mut stream, "200 OK", json, &body)
+        }
+        // The value of one environment variable, only when asked for.
+        "/variable" => {
+            let Some(pid) = number("pid").and_then(|p| u32::try_from(p).ok()) else {
+                return respond(&mut stream, "400 Bad Request", "text/plain", "");
+            };
+            let name = value(&request.query, "name").unwrap_or_default();
+            respond(&mut stream, "200 OK", json, &rights::variable(pid, &name))
         }
         "/inventory" => respond(&mut stream, "200 OK", json, &hardware::inventory()),
         "/timeline" => {

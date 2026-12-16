@@ -144,6 +144,11 @@ pub struct Mapping {
     pub size_kib: u64,
     /// The part that is actually in RAM.
     pub resident_kib: u64,
+    /// That part, with each shared page divided among those who share it.
+    pub proportional_kib: u64,
+    pub swap_kib: u64,
+    /// The first address.
+    pub start: u64,
     pub name: String,
 }
 
@@ -180,6 +185,8 @@ fn parse_smaps(text: &str, program: &str) -> Vec<Mapping> {
                     match key {
                         "Size" => mapping.size_kib = number().unwrap_or(0),
                         "Rss" => mapping.resident_kib = number().unwrap_or(0),
+                        "Pss" => mapping.proportional_kib = number().unwrap_or(0),
+                        "Swap" => mapping.swap_kib = number().unwrap_or(0),
                         _ => {}
                     }
                 }
@@ -202,6 +209,13 @@ fn parse_smaps(text: &str, program: &str) -> Vec<Mapping> {
                     permissions: fields[1].to_string(),
                     size_kib: 0,
                     resident_kib: 0,
+                    proportional_kib: 0,
+                    swap_kib: 0,
+                    start: fields[0]
+                        .split('-')
+                        .next()
+                        .and_then(|a| u64::from_str_radix(a, 16).ok())
+                        .unwrap_or(0),
                     name: sanitize(name),
                 });
             }
