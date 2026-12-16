@@ -35,6 +35,8 @@ Options:
       --tree, --forest show the process tree
       --live           interactive task manager; starts with all processes,
                        press ? for its keys and q to quit
+      --web            like --live, starting in the live web (sudo shows more)
+      --web-check      try what the live web can watch and print the result
       --no-mouse       leave the mouse to the terminal in --live
       --compact        leave out the dashboard with the diagrams
       --no-color       disable colors
@@ -53,6 +55,9 @@ struct Options {
     sort: Option<Sort>,
     tree: bool,
     live: bool,
+    /// Start the task manager in the live web.
+    web: bool,
+    web_check: bool,
     no_mouse: bool,
     compact: bool,
     color: bool,
@@ -77,6 +82,8 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Options, String>
         sort: None,
         tree: false,
         live: false,
+        web: false,
+        web_check: false,
         no_mouse: false,
         compact: false,
         color: true,
@@ -95,6 +102,8 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Options, String>
             }
             "--tree" | "--forest" => options.tree = true,
             "--live" => options.live = true,
+            "--web" => (options.live, options.web) = (true, true),
+            "--web-check" => options.web_check = true,
             "--no-mouse" => options.no_mouse = true,
             "--compact" => options.compact = true,
             "--no-color" => options.color = false,
@@ -204,6 +213,10 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    if options.web_check {
+        live::check_web();
+        return ExitCode::SUCCESS;
+    }
     let result = if options.live {
         live::run(options)
     } else {

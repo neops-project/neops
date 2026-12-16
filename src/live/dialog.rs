@@ -202,7 +202,7 @@ impl Dialog {
                 for (keys, what) in [
                     ("Enter, →", "go into what is selected"),
                     ("Esc, ←", "back the way you came (or right click)"),
-                    ("1-5, Tab", "switch tabs; same number again: its top"),
+                    ("1-6, Tab", "switch tabs; same number again: its top"),
                     ("↑↓ ← →", "move around in pictures"),
                     ("g v", "family graph, or memory of a process"),
                     ("e", "explain the selection (System view)"),

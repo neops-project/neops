@@ -12,6 +12,7 @@ mod performance;
 mod sampler;
 mod terminal;
 mod treemap;
+mod web;
 
 use std::collections::HashMap;
 use std::io::{self, IsTerminal, Read, Write};
@@ -31,7 +32,7 @@ use crate::{dashboard, Options, Sort};
 use dialog::{Dialog, Outcome};
 use explore::{Goto, Level};
 use input::Key;
-use nav::{Cursor, ListPage, Nav, Page, TABS};
+use nav::{Cursor, ListPage, Nav, Page, TABS, WEB};
 use sampler::Sampler;
 use treemap::Measure;
 
@@ -41,6 +42,8 @@ const INTERVALS: [u64; 4] = [500, 1000, 2000, 5000];
 const MIN_LIST_ROWS: usize = 5;
 /// Time between pictures when something moves.
 const FRAME: Duration = Duration::from_millis(200);
+/// The web moves faster than the rest.
+const WEB_FRAME: Duration = Duration::from_millis(80);
 /// How long a message stays in the bottom line.
 const MESSAGE_TIME: Duration = Duration::from_secs(4);
 /// The tab bar and the path bar.
@@ -56,6 +59,7 @@ enum Action {
     Focus(u32),
     Tile(String),
     Explore(explore::Click),
+    Node(web::Key),
     SortBy(Sort),
     /// Act like this key was pressed.
     Press(Key),
@@ -165,6 +169,9 @@ struct App {
     programs: Vec<treemap::Item>,
     tiles: Vec<(usize, Rect)>,
     items: Vec<explore::Item>,
+
+    /// Running only while its tab is shown.
+    web: Option<web::Web>,
 }
 
 impl App {
@@ -197,6 +204,7 @@ impl App {
             programs: Vec::new(),
             tiles: Vec::new(),
             items: Vec::new(),
+            web: None,
         }
     }
 
@@ -214,8 +222,13 @@ impl App {
         self.message = Some((text, style, Instant::now()));
     }
 
-    fn animates(&self) -> bool {
-        matches!(self.nav.page(), Page::System(frame) if frame.level == Level::Overview)
+    /// The time between pictures, if the shown page moves.
+    fn frame_time(&self) -> Option<Duration> {
+        match self.nav.page() {
+            Page::System(frame) if frame.level == Level::Overview => Some(FRAME),
+            Page::Web => Some(WEB_FRAME),
+            _ => None,
+        }
     }
 
     // Where we are and where we can go.
@@ -237,6 +250,7 @@ impl App {
             },
             Page::Map { .. } => TABS[2].to_string(),
             Page::Performance => TABS[3].to_string(),
+            Page::Web => TABS[WEB].to_string(),
             Page::System(frame) => match &frame.level {
                 Level::Overview => TABS[4].to_string(),
                 Level::Memory => "Memory".to_string(),
@@ -277,6 +291,10 @@ impl App {
                 .filter(|name| *name != treemap::OTHERS)
                 .map(|name| format!("processes of {}", ui::narrow(name))),
             Page::Performance => None,
+            Page::Web => {
+                let name = self.web.as_ref()?.program()?;
+                Some(format!("processes of {}", ui::narrow(name)))
+            }
             Page::System(frame) => match &frame.selected(&self.items)?.goto {
                 Goto::Level(Level::Overview) | Goto::Nothing => None,
                 Goto::Level(Level::Memory) => Some("where the RAM goes".to_string()),
@@ -348,6 +366,10 @@ impl App {
                 .filter(|name| name != treemap::OTHERS)
                 .map(|name| Page::System(explore::Frame::new(Level::Program(name)))),
             Page::Performance => None,
+            Page::Web => self.web.as_ref().and_then(|web| web.program()).map(|name| {
+                let level = Level::Program(name.to_string());
+                Page::System(explore::Frame::new(level))
+            }),
             Page::System(frame) => {
                 match frame.selected(&self.items).map(|item| item.goto.clone()) {
                     Some(Goto::Level(level)) => Some(Page::System(explore::Frame::new(level))),
@@ -372,6 +394,11 @@ impl App {
                 list.cursor = Cursor::default();
             }
             Page::System(frame) if frame.explain => frame.explain = false,
+            Page::Web if self.web.as_ref().is_some_and(|w| w.selected.is_some()) => {
+                if let Some(web) = &mut self.web {
+                    web.selected = None;
+                }
+            }
             _ => {
                 self.nav.back();
                 self.items.clear();
@@ -402,7 +429,12 @@ impl App {
                 clicks: Vec::new(),
             },
             Page::System(frame) => self.draw_system(frame, columns, body_rows),
+            Page::Web => self.draw_web(columns, body_rows),
         };
+        // Its threads are stopped when another tab is chosen.
+        if self.nav.tab() != WEB {
+            self.web = None;
+        }
         body.lines.resize(body_rows, Line::new());
 
         // The path names what is selected, so it is drawn after the page.
@@ -619,6 +651,15 @@ impl App {
                     ],
                     Page::Map { .. } => &[("←↑↓→", "select"), ("m", "memory"), ("c", "cpu")],
                     Page::Performance => &[("+ -", "speed")],
+                    Page::Web => &[
+                        ("←↑↓→", "select"),
+                        ("space", "freeze"),
+                        ("f", "files"),
+                        ("w", "network"),
+                        ("c", "cpu"),
+                        ("i", "idle"),
+                        ("l", "all links"),
+                    ],
                     Page::System(frame) if frame.level == Level::Overview => {
                         &[("←↑↓→", "select"), ("e", "explain")]
                     }
@@ -845,6 +886,18 @@ impl App {
         }
     }
 
+    fn draw_web(&mut self, columns: usize, rows: usize) -> Screen {
+        let web = self.web.get_or_insert_with(web::Web::new);
+        let (lines, clicks) = web.render(columns, rows, self.paused);
+        Screen {
+            lines,
+            clicks: clicks
+                .into_iter()
+                .map(|(area, key)| (area, Action::Node(key)))
+                .collect(),
+        }
+    }
+
     // Input.
 
     /// The process that actions apply to.
@@ -866,6 +919,19 @@ impl App {
             }
             Page::Graph { focus, .. } => focus,
             Page::System(frame) => frame.selected_pid(&self.items),
+            // Only if the program is a single process is it clear which is meant.
+            Page::Web => {
+                let name = self.web.as_ref().and_then(|w| w.program())?;
+                let mut members = self
+                    .sampler
+                    .processes
+                    .iter()
+                    .filter(|p| program_name(&p.command) == name);
+                members
+                    .next()
+                    .map(|p| p.pid)
+                    .filter(|_| members.next().is_none())
+            }
             Page::Map { .. } | Page::Performance => None,
         }?;
         self.find(pid).map(|p| Target {
@@ -949,6 +1015,11 @@ impl App {
                 }
             }
             Action::SortBy(sort) => self.options.sort = Some(sort),
+            Action::Node(node) => {
+                if self.web.as_mut().is_some_and(|web| web.click(node)) {
+                    self.enter();
+                }
+            }
         }
         true
     }
@@ -1002,7 +1073,7 @@ impl App {
                 (below, below)
             }
             Page::Performance => (false, true),
-            Page::Graph { .. } | Page::Map { .. } => (false, false),
+            Page::Graph { .. } | Page::Map { .. } | Page::Web => (false, false),
         };
         match key {
             Key::Escape | Key::Backspace => self.back(),
@@ -1011,7 +1082,7 @@ impl App {
             Key::Right if list_like => self.enter(),
             Key::Char('q') => return false,
             Key::Char('?') => self.dialog = Some(Dialog::Help),
-            Key::Char(digit @ '1'..='5') => self.switch(digit as usize - '1' as usize),
+            Key::Char(digit @ '1'..='6') => self.switch(digit as usize - '1' as usize),
             Key::Tab => self.switch((self.nav.tab() + 1) % TABS.len()),
             Key::Char(' ') => self.paused = !self.paused,
             Key::Char('+') => self.interval = self.interval.saturating_sub(1),
@@ -1169,8 +1240,18 @@ impl App {
             }
             Page::System(frame) => frame.key(&self.items, key),
             Page::Performance => {}
+            Page::Web => {
+                if let Some(web) = &mut self.web {
+                    web.key(key);
+                }
+            }
         }
     }
+}
+
+/// Tries the sources of the live web and prints what they see.
+pub fn check_web() {
+    web::check();
 }
 
 pub fn run(options: Options) -> io::Result<()> {
@@ -1181,11 +1262,16 @@ pub fn run(options: Options) -> io::Result<()> {
     let mouse = !options.no_mouse;
 
     let sampler = Sampler::new()?;
+    terminal::catch_quit_signals();
     let _terminal = terminal::Terminal::enter(mouse)?;
     let mut input = io::stdin().lock();
     // A short first interval so that the first screen appears quickly.
     std::thread::sleep(Duration::from_millis(300));
+    let start_in_web = options.web;
     let mut app = App::new(options, sampler);
+    if start_in_web {
+        app.switch(WEB);
+    }
     app.sampler.refresh()?;
 
     loop {
@@ -1207,21 +1293,36 @@ pub fn run(options: Options) -> io::Result<()> {
 
         // Wait for input, the next refresh or a new window size.
         let drawn = Instant::now();
-        let animated = app.animates() && !app.paused;
+        // The web keeps drawing while paused, so that it can be explored.
+        let frame = app
+            .frame_time()
+            .filter(|_| !app.paused || matches!(app.nav.page(), Page::Web));
         let keys = loop {
-            let mut bytes = [0; 1024];
-            let read = input.read(&mut bytes)?;
+            if terminal::quit_requested() {
+                return Ok(());
+            }
+            let mut bytes = [0; 8192];
+            let left = frame.map(|frame| frame.saturating_sub(drawn.elapsed()));
+            // Reading blocks for a tenth of a second, too long between frames.
+            let read = match left {
+                Some(left) if !terminal::wait_for_input(left) => 0,
+                _ => input.read(&mut bytes)?,
+            };
             if read > 0 {
                 break input::parse(&bytes[..read]);
             }
-            let interval = Duration::from_millis(INTERVALS[app.interval]);
+            let mut interval = Duration::from_millis(INTERVALS[app.interval]);
+            // The web reads for itself; the other views can wait meanwhile.
+            if matches!(app.nav.page(), Page::Web) {
+                interval = interval.max(Duration::from_secs(5));
+            }
             let due = !app.paused && app.sampler.taken.elapsed() >= interval;
             if due || app.refresh_at.is_some_and(|at| Instant::now() >= at) {
                 app.refresh_at = None;
                 app.sampler.refresh()?;
                 break Vec::new();
             }
-            if animated && drawn.elapsed() >= FRAME {
+            if frame.is_some_and(|frame| drawn.elapsed() >= frame) {
                 break Vec::new();
             }
             if crate::terminal_size().is_some_and(|size| size != (columns, rows)) {
@@ -1299,6 +1400,8 @@ mod tests {
             compact: false,
             color: false,
             help: false,
+            web: false,
+            web_check: false,
         };
         let mut app = App::new(options, Sampler::new().unwrap());
         app.draw(120, 36);
@@ -1359,6 +1462,24 @@ mod tests {
         assert!(top.contains("⏎ services and applications"), "{top}");
         let services = press(&mut app, &[Key::Enter]);
         assert!(services.contains("System › Services "), "{services}");
+    }
+
+    #[test]
+    fn the_web_leads_into_a_program_and_back() {
+        let mut app = app();
+        press(&mut app, &[Key::Char('6')]);
+        // The first readings arrive from another thread.
+        std::thread::sleep(Duration::from_millis(1500));
+        press(&mut app, &[]);
+        let selected = press(&mut app, &[Key::Right]);
+        assert!(selected.contains("⏎ processes of "), "{selected}");
+        let inside = press(&mut app, &[Key::Enter]);
+        assert!(inside.contains("‹ esc  Web › "), "{inside}");
+        let back = press(&mut app, &[Key::Escape]);
+        assert!(back.starts_with(" Web "), "{back}");
+        // Another tab stops the watching.
+        press(&mut app, &[Key::Char('1')]);
+        assert!(app.web.is_none());
     }
 
     #[test]

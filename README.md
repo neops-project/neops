@@ -26,7 +26,7 @@ A small prototype of a modern `ps`, written in Rust. Linux only, no external cra
 
 ## Task manager
 
-`--live` opens a full-screen task manager with five views:
+`--live` opens a full-screen task manager with six views:
 
 | View          | What it shows                                                  |
 |---------------|----------------------------------------------------------------|
@@ -35,6 +35,7 @@ A small prototype of a modern `ps`, written in Rust. Linux only, no external cra
 | 3 Memory map  | treemap of the memory (or CPU) used by each program            |
 | 4 Performance | CPU, cores, memory, network and disk over time                 |
 | 5 System      | zoomable map of programs, kernel and hardware, with findings   |
+| 6 Web         | the whole machine as an animated graph of what is happening    |
 
 It starts with all processes. Press `?` inside for this list:
 
@@ -57,7 +58,7 @@ four arrows move around the picture instead.
 |----------------------|-----------------------------------------|
 | Enter, →             | go into what is selected                |
 | Esc, ←               | go back                                 |
-| `1`-`5`, Tab         | switch tabs; same number again: its top |
+| `1`-`6`, Tab         | switch tabs; same number again: its top |
 | arrows, PgUp/Dn      | move around                             |
 | `g`                  | family graph of the selected process    |
 | `v`                  | address space of the selected process   |
@@ -105,9 +106,44 @@ Scheduler box has no levels of its own yet and leads to the performance charts.
 
 Without root, neops can only look into your own processes: address spaces, open
 files and the holders of sockets of other users stay hidden, and the screens say
-so. The kernel does not count network traffic per process, so rates are shown
-for the whole machine. Services need control groups (cgroup v2), as systemd
+so. The network screens show rates for the whole machine; the live web counts TCP
+traffic for each connection. Services need control groups (cgroup v2), as systemd
 sets them up.
+
+## Live web
+
+`neops --web` starts in it. Every program is a node, linked to the one that
+started it; the CPU cores sit in the middle, files on the left, other computers
+on the right. Dots travel along the lines when something happens: data is read,
+written, sent or received, or a core works for a program. The log below says the
+same in words.
+
+Arrows or a click select a node and highlight its connections; Enter opens its
+processes. `f`, `w` and `c` switch files, network and CPU on and off, `i` hides
+idle programs, `l` shows every pipe and socket between programs, and space
+freezes the picture.
+
+What can be watched depends on who runs neops:
+
+| Activity                 | Normal user                 | With `sudo`            |
+|--------------------------|-----------------------------|------------------------|
+| CPU, starts and ends     | all, read twice a second    | all, also very short   |
+| TCP traffic              | your own programs           | all                    |
+| File reads and writes    | your own, read once a second | every access (fanotify) |
+| Signals                  | not visible                 | all (kernel tracing)   |
+
+```bash
+cargo build --release
+sudo ./target/release/neops --web-check   # try the root sources, then exit
+sudo ./target/release/neops --web
+```
+
+The root sources only observe: file access is reported after the fact, so no
+program is ever held up, and tracing runs in a private instance under
+`/sys/kernel/tracing/instances` that is removed when the web is closed. UDP
+traffic and Unix sockets are not counted. Libraries and `/proc`, `/sys` and
+`/dev` are left out of the files. The web uses noticeably more CPU than the
+other views, about a seventh of one core on a desktop with 480 processes.
 
 ## Dashboard
 
@@ -149,6 +185,7 @@ frame or totals.
 - `src/actions.rs`: signals and priorities
 - `src/live/explore/`: the levels of the system map
 - `src/live/nav.rs`: the paths through the tabs
+- `src/live/web/`: the live web and what it watches
 - `src/memory.rs`: physical memory and address spaces
 - `src/sockets.rs`, `src/files.rs`, `src/services.rs`: network sockets, open
   files and control groups

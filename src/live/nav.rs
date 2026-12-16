@@ -6,7 +6,16 @@
 
 use super::explore;
 
-pub const TABS: [&str; 5] = ["Processes", "Graph", "Memory map", "Performance", "System"];
+pub const TABS: [&str; 6] = [
+    "Processes",
+    "Graph",
+    "Memory map",
+    "Performance",
+    "System",
+    "Web",
+];
+/// The tab of the live web.
+pub const WEB: usize = 5;
 
 /// Longer trails forget their oldest steps.
 const LIMIT: usize = 20;
@@ -70,6 +79,7 @@ pub enum Page {
     },
     Performance,
     System(explore::Frame),
+    Web,
 }
 
 impl Page {
@@ -82,7 +92,8 @@ impl Page {
             },
             2 => Page::Map { tile: None },
             3 => Page::Performance,
-            _ => Page::System(explore::Frame::new(explore::Level::Overview)),
+            4 => Page::System(explore::Frame::new(explore::Level::Overview)),
+            _ => Page::Web,
         }
     }
 }

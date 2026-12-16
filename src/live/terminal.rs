@@ -2,6 +2,8 @@
 
 use std::io::{self, Write};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 /// Alternate screen, no line wrapping, hidden cursor and mouse reports.
 /// `LEAVE` undoes all of it.
@@ -49,4 +51,49 @@ impl Drop for Terminal {
         let _ = out.flush();
         let _ = stty(&[&self.saved]);
     }
+}
+
+/// Set when the terminal is closed or neops is asked to end.
+static QUIT: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn quit(_signal: i32) {
+    QUIT.store(true, Ordering::Relaxed);
+}
+
+/// Ends the main loop on SIGHUP and SIGTERM instead of dying at once, so that
+/// the terminal is restored and kernel tracing removed.
+pub fn catch_quit_signals() {
+    extern "C" {
+        fn signal(number: i32, handler: extern "C" fn(i32)) -> usize;
+    }
+    // SAFETY: the handler only stores to an atomic.
+    unsafe {
+        signal(1, quit);
+        signal(15, quit);
+    }
+}
+
+pub fn quit_requested() -> bool {
+    QUIT.load(Ordering::Relaxed)
+}
+
+/// Waits until there is something to read, but no longer than `limit`.
+pub fn wait_for_input(limit: Duration) -> bool {
+    #[repr(C)]
+    struct Request {
+        fd: i32,
+        events: i16,
+        returned: i16,
+    }
+    extern "C" {
+        fn poll(requests: *mut Request, count: u64, milliseconds: i32) -> i32;
+    }
+    // Standard input, and POLLIN.
+    let mut request = Request {
+        fd: 0,
+        events: 1,
+        returned: 0,
+    };
+    // SAFETY: one request is passed and its count is 1.
+    unsafe { poll(&mut request, 1, limit.as_millis() as i32) > 0 }
 }
