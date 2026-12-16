@@ -1,7 +1,6 @@
 //! Digging into memory: first all of RAM, then the processes of one program.
 
-use super::{list_window, Click, Context, Drawing, Goto, Item, Level};
-use crate::canvas::Rect;
+use super::{list_rows, Context, Drawing, Goto, Item, Level};
 use crate::display::{format_memory, program_name};
 use crate::live::treemap::{programs, Measure};
 use crate::memory;
@@ -12,39 +11,15 @@ pub fn memory_items(context: &Context) -> Vec<Item> {
     programs(context.processes, Measure::Memory)
         .into_iter()
         .filter(|item| item.name != crate::live::treemap::OTHERS)
-        .map(|item| Item {
-            key: format!("program {}", item.name),
-            group: 0,
-            goto: Goto::Level(Level::Program(item.name)),
-            explanation: "Resident memory counts a shared page in every process that uses \
-                          it, so the sum of a program is an upper bound.",
+        .map(|item| {
+            Item::new(
+                format!("program {}", item.name),
+                Goto::Level(Level::Program(item.name)),
+                "Resident memory counts a shared page in every process that uses it, so \
+                 the sum of a program is an upper bound.",
+            )
         })
         .collect()
-}
-
-/// Adds rows of a list to `lines`, each clickable and one of them selected.
-fn list_rows(
-    drawing: &mut Drawing,
-    keys: &[String],
-    rows: &[Line],
-    selected: usize,
-    space: usize,
-    columns: usize,
-) {
-    for i in list_window(rows.len(), space, selected) {
-        let area = Rect {
-            x: 0,
-            y: drawing.lines.len(),
-            w: columns,
-            h: 1,
-        };
-        drawing.clicks.push((area, Click::Select(keys[i].clone())));
-        let mut line = boxed(&rows[i], columns);
-        if i == selected {
-            line = crate::display::highlight(&line);
-        }
-        drawing.lines.push(line);
-    }
 }
 
 pub fn memory_level(context: &Context, items: &[Item], selected: usize) -> Drawing {
@@ -189,12 +164,14 @@ fn members<'a>(context: &Context<'a>, name: &str) -> Vec<&'a Process> {
 pub fn program_items(context: &Context, name: &str) -> Vec<Item> {
     members(context, name)
         .into_iter()
-        .map(|p| Item {
-            key: p.pid.to_string(),
-            group: 0,
-            goto: Goto::Level(Level::Space(p.pid)),
-            explanation: "RSS is all memory of the process that is in RAM. PSS divides each \
-                          shared page by the number of processes using it, so it adds up.",
+        .map(|p| {
+            Item::new(
+                p.pid.to_string(),
+                Goto::Level(Level::Space(p.pid)),
+                "RSS is all memory of the process that is in RAM. PSS divides each shared \
+                 page by the number of processes using it, so it adds up.",
+            )
+            .of(Some(p.pid))
         })
         .collect()
 }
@@ -254,7 +231,11 @@ pub fn program_level(context: &Context, name: &str, selected: usize) -> Drawing 
 
     let mut drawing = Drawing {
         lines: panel(
-            &format!("{} · {} processes", narrow(name), members.len()),
+            &format!(
+                "{} · {}",
+                narrow(name),
+                counted(members.len(), "process", "processes")
+            ),
             &content,
             columns,
         ),

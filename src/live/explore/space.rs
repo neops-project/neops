@@ -74,11 +74,12 @@ fn glyph(kind: Kind) -> char {
 pub fn items(mappings: &[Mapping]) -> Vec<Item> {
     regions(mappings)
         .iter()
-        .map(|region| Item {
-            key: region.kind.name().to_string(),
-            group: 0,
-            goto: Goto::Nothing,
-            explanation: region.kind.explanation(),
+        .map(|region| {
+            Item::new(
+                region.kind.name().to_string(),
+                Goto::Nothing,
+                region.kind.explanation(),
+            )
         })
         .collect()
 }

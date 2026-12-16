@@ -23,6 +23,8 @@ use crate::canvas::Rect;
 use crate::detail::{self, Subject};
 use crate::display::{self, format_uptime, program_name};
 use crate::process::{self, Process};
+use crate::services;
+use crate::sockets::Owner;
 use crate::ui::{self, span, Line};
 use crate::{dashboard, Options, Sort};
 
@@ -241,6 +243,16 @@ impl App {
                 Level::Program(name) => ui::narrow(name),
                 Level::Space(pid) if came_from(*pid) => "its memory".to_string(),
                 Level::Space(pid) => format!("memory of {}", self.name_of(*pid)),
+                Level::Network => "Network".to_string(),
+                Level::Sockets(Owner::Process(pid)) if came_from(*pid) => {
+                    "its connections".to_string()
+                }
+                Level::Sockets(owner) => self.sockets_of(*owner),
+                Level::Files => "Files".to_string(),
+                Level::Mount(path) => ui::narrow(path),
+                Level::OpenFiles(pid, _) => format!("files of {}", self.name_of(*pid)),
+                Level::Services => "Services".to_string(),
+                Level::Service(path) => ui::narrow(&services::name(path)),
             },
         }
     }
@@ -272,9 +284,32 @@ impl App {
                     Some(format!("processes of {}", ui::narrow(name)))
                 }
                 Goto::Level(Level::Space(pid)) => Some(format!("memory of {}", self.name_of(*pid))),
+                Goto::Level(Level::Network) => Some("who uses the network".to_string()),
+                Goto::Level(Level::Sockets(owner)) => Some(self.sockets_of(*owner)),
+                Goto::Level(Level::Files) => Some("the filesystems".to_string()),
+                Goto::Level(Level::Mount(path)) => Some(format!("who uses {}", ui::narrow(path))),
+                Goto::Level(Level::OpenFiles(pid, _)) => {
+                    Some(format!("files of {}", self.name_of(*pid)))
+                }
+                Goto::Level(Level::Services) => Some("services and applications".to_string()),
+                Goto::Level(Level::Service(path)) => Some(format!(
+                    "processes of {}",
+                    ui::narrow(&services::name(path))
+                )),
                 Goto::Performance => Some("performance charts".to_string()),
                 Goto::Details(pid) => Some(format!("details of {}", self.name_of(*pid))),
             },
+        }
+    }
+
+    fn sockets_of(&self, owner: Owner) -> String {
+        match owner {
+            Owner::Process(pid) => format!("connections of {}", self.name_of(pid)),
+            Owner::User(uid) => match self.users.get(&uid) {
+                Some(user) => format!("sockets of {user}"),
+                None => format!("sockets of user {uid}"),
+            },
+            Owner::Nobody => "closing connections".to_string(),
         }
     }
 
@@ -587,6 +622,14 @@ impl App {
                     Page::System(frame) if frame.level == Level::Overview => {
                         &[("←↑↓→", "select"), ("e", "explain")]
                     }
+                    // Some lines stand for a process, which can be acted on.
+                    Page::System(frame) if frame.selected_pid(&self.items).is_some() => &[
+                        ("↑↓", "select"),
+                        ("k", "end"),
+                        ("g", "family"),
+                        ("v", "memory"),
+                        ("e", "explain"),
+                    ],
                     Page::System(_) => &[("↑↓", "select"), ("e", "explain")],
                 };
                 for (key, action) in [("?", "help"), ("q", "quit")].iter().chain(keys) {
@@ -778,6 +821,7 @@ impl App {
         let sampler = &self.sampler;
         let (drawing, items) = frame.render(explore::Context {
             processes: &sampler.processes,
+            users: &self.users,
             history: &sampler.history,
             snapshot: &sampler.snapshot,
             series: &sampler.series,
@@ -1293,6 +1337,28 @@ mod tests {
         assert_eq!(app.nav.tab(), 0);
         press(&mut app, &[Key::Escape, Key::Escape]);
         assert_eq!(app.nav.trail().len(), 1);
+    }
+
+    #[test]
+    fn network_files_and_services_can_be_dug_into() {
+        let mut app = app();
+        // From the memory box two to the right is the network.
+        let network = press(
+            &mut app,
+            &[Key::Char('5'), Key::Right, Key::Right, Key::Enter],
+        );
+        assert!(network.contains("System › Network "), "{network}");
+        let files = press(&mut app, &[Key::Escape, Key::Left, Key::Enter]);
+        assert!(files.contains("System › Files "), "{files}");
+        assert!(files.contains("⏎ who uses /"), "{files}");
+        let mount = press(&mut app, &[Key::Enter]);
+        assert!(mount.contains("System › Files › /"), "{mount}");
+        press(&mut app, &[Key::Escape, Key::Escape, Key::Up]);
+        // The services are at the right end of the programs.
+        let top = press(&mut app, &[Key::Right; 20]);
+        assert!(top.contains("⏎ services and applications"), "{top}");
+        let services = press(&mut app, &[Key::Enter]);
+        assert!(services.contains("System › Services "), "{services}");
     }
 
     #[test]

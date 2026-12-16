@@ -67,6 +67,11 @@ pub fn words(text: &str, columns: usize) -> Vec<String> {
     lines
 }
 
+/// "1 file" or "2 files".
+pub fn counted(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
 /// Wide characters would push panel borders out of place.
 pub fn narrow(text: &str) -> String {
     text.chars()

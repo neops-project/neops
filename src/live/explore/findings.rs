@@ -151,7 +151,7 @@ pub fn find(context: &Context) -> Vec<Finding> {
             &format!("disk-{}", mount.path),
             Severity::Warning,
             format!("{} is {:.0}% full", mount.path, mount.used_percent),
-            Goto::Performance,
+            Goto::Level(Level::Mount(mount.path.clone())),
             "A full filesystem makes programs fail when they try to save.",
         ));
     }

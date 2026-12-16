@@ -88,13 +88,26 @@ single key presses.
 The top level shows the busiest programs, the four parts of the kernel
 (scheduler, memory, files, network) and the hardware below them. Dots on the
 lines move faster the more is going on. The findings list names problems in
-plain words; Enter on a finding goes to its cause, and Esc comes back.
+plain words; Enter on a finding goes to its cause, and Esc comes back. Press `e`
+on any level to have the selection explained.
 
-Memory can be dug into level by level: all of RAM split by use, the processes
-of a program with their real share of shared memory (PSS), and the address
-space of one process with every mapping. The last two are only fully visible
-for your own processes. Files and network do not have their own levels yet;
-they lead to the performance charts.
+From the top you can dig into:
+
+| Start at      | Then                                                        |
+|---------------|-------------------------------------------------------------|
+| Memory        | RAM by use → processes of a program → address space         |
+| Network       | programs with sockets → their connections and ports         |
+| Files         | filesystems → programs using one → the files they have open |
+| `services ›`  | services and applications → their processes                 |
+
+`k`, `s`, `n`, `g` and `v` work on any line that stands for a process. The
+Scheduler box has no levels of its own yet and leads to the performance charts.
+
+Without root, neops can only look into your own processes: address spaces, open
+files and the holders of sockets of other users stay hidden, and the screens say
+so. The kernel does not count network traffic per process, so rates are shown
+for the whole machine. Services need control groups (cgroup v2), as systemd
+sets them up.
 
 ## Dashboard
 
@@ -137,6 +150,8 @@ frame or totals.
 - `src/live/explore/`: the levels of the system map
 - `src/live/nav.rs`: the paths through the tabs
 - `src/memory.rs`: physical memory and address spaces
+- `src/sockets.rs`, `src/files.rs`, `src/services.rs`: network sockets, open
+  files and control groups
 - `src/canvas.rs`: free-form drawing for the graph and treemap
 - `src/main.rs`: options, selection and sorting
 

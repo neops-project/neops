@@ -10,6 +10,8 @@ use crate::ui::*;
 
 const MIN_WIDTH: usize = 72;
 const PROGRAMS: usize = 12;
+/// Leads to the services, at the right end of the programs.
+const SERVICES: &str = "[services ›]";
 
 /// The rows of the picture, used to move between them with the arrows.
 const GROUP_PROGRAMS: u8 = 0;
@@ -28,7 +30,7 @@ fn chip(name: &str, count: usize) -> String {
 /// The programs that fit in the top box, and how many do not.
 fn shown_programs(context: &Context) -> (Vec<(String, String)>, usize) {
     let all = programs(context.processes, Measure::Memory);
-    let room = context.columns.saturating_sub(16);
+    let room = context.columns.saturating_sub(16 + SERVICES.len());
     let mut used = 0;
     let mut shown = Vec::new();
     for item in all.iter().take(PROGRAMS) {
@@ -51,13 +53,24 @@ pub fn items(context: &Context, findings: &[Finding]) -> Vec<Item> {
         .0
         .into_iter()
         .map(|(name, _)| Item {
-            key: format!("program {name}"),
             group: GROUP_PROGRAMS,
-            goto: Goto::Level(Level::Program(name)),
-            explanation: "A program can run as several processes, each with its own address \
-                          space. Libraries are loaded once and mapped into all of them.",
+            ..Item::new(
+                format!("program {name}"),
+                Goto::Level(Level::Program(name)),
+                "A program can run as several processes, each with its own address \
+                 space. Libraries are loaded once and mapped into all of them.",
+            )
         })
         .collect();
+    items.push(Item {
+        group: GROUP_PROGRAMS,
+        ..Item::new(
+            "services".to_string(),
+            Goto::Level(Level::Services),
+            "A service is a program that systemd starts and watches, usually without a \
+             window. Its processes are kept together in a control group.",
+        )
+    });
     for (key, goto, explanation) in [
         (
             "scheduler",
@@ -73,29 +86,25 @@ pub fn items(context: &Context, findings: &[Finding]) -> Vec<Item> {
         ),
         (
             "files",
-            Goto::Performance,
+            Goto::Level(Level::Files),
             "A filesystem turns the blocks of a disk into files and folders. Recently \
              used blocks stay in RAM, the page cache.",
         ),
         (
             "network",
-            Goto::Performance,
+            Goto::Level(Level::Network),
             "Programs talk through sockets. The kernel handles TCP: ordering, resending \
              and flow control.",
         ),
     ] {
         items.push(Item {
-            key: key.to_string(),
             group: GROUP_KERNEL,
-            goto,
-            explanation,
+            ..Item::new(key.to_string(), goto, explanation)
         });
     }
     items.extend(findings.iter().map(|f| Item {
-        key: format!("finding {}", f.key),
         group: GROUP_FINDINGS,
-        goto: f.goto.clone(),
-        explanation: f.explanation,
+        ..Item::new(format!("finding {}", f.key), f.goto.clone(), f.explanation)
     }));
     items
 }
@@ -192,6 +201,18 @@ pub fn render(
     if more > 0 {
         canvas.text(x, 1, &format!("+{more} more"), MUTED);
     }
+    let marked = selected == "services";
+    let text = if marked { "▶services ›" } else { SERVICES };
+    let width = SERVICES.chars().count();
+    let x = columns - width - 2;
+    canvas.text(x, 1, text, if marked { SELECTED } else { CYAN });
+    let area = Rect {
+        x,
+        y: 1,
+        w: width,
+        h: 1,
+    };
+    clicks.push((area, Click::Select("services".to_string())));
 
     // Where the four columns of the picture are.
     let each = columns / 4;

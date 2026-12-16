@@ -1,11 +1,14 @@
 //! The system map: a picture of the running system that can be dug into.
 
+mod files;
 mod findings;
+mod network;
 mod overview;
 mod ram;
+mod services;
 mod space;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 
 use super::input::Key;
@@ -14,6 +17,7 @@ use crate::canvas::Rect;
 use crate::detail::History;
 use crate::memory::{self, Mapping, Physical};
 use crate::process::Process;
+use crate::sockets::Owner;
 use crate::system::{Mount, Snapshot};
 use crate::ui::*;
 
@@ -27,6 +31,17 @@ pub enum Level {
     Program(String),
     /// The address space of one process.
     Space(u32),
+    Network,
+    /// The sockets of one program or user.
+    Sockets(Owner),
+    Files,
+    /// The programs using the filesystem mounted here.
+    Mount(String),
+    /// The files one process has open on a filesystem.
+    OpenFiles(u32, String),
+    Services,
+    /// The processes in one control group.
+    Service(String),
 }
 
 /// Where Enter on a selected thing leads.
@@ -47,6 +62,24 @@ pub struct Item {
     group: u8,
     pub goto: Goto,
     explanation: &'static str,
+    /// The process that actions such as ending apply to.
+    pid: Option<u32>,
+}
+
+impl Item {
+    fn new(key: String, goto: Goto, explanation: &'static str) -> Self {
+        Item {
+            key,
+            group: 0,
+            goto,
+            explanation,
+            pid: None,
+        }
+    }
+
+    fn of(self, pid: Option<u32>) -> Self {
+        Item { pid, ..self }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -71,6 +104,7 @@ impl Drawing {
 /// Everything about the system that the levels draw from.
 pub struct Context<'a> {
     pub processes: &'a [Process],
+    pub users: &'a HashMap<u32, String>,
     pub history: &'a History,
     pub snapshot: &'a Snapshot,
     pub series: &'a Series,
@@ -92,6 +126,98 @@ fn list_window(total: usize, space: usize, selected: usize) -> Range<usize> {
         .saturating_sub(space.saturating_sub(1))
         .min(total.saturating_sub(space));
     start..(start + space).min(total)
+}
+
+/// Adds rows of a list to `lines`, each clickable and one of them selected.
+fn list_rows(
+    drawing: &mut Drawing,
+    keys: &[String],
+    rows: &[Line],
+    selected: usize,
+    space: usize,
+    columns: usize,
+) {
+    for i in list_window(rows.len(), space, selected) {
+        let area = Rect {
+            x: 0,
+            y: drawing.lines.len(),
+            w: columns,
+            h: 1,
+        };
+        drawing.clicks.push((area, Click::Select(keys[i].clone())));
+        let mut line = boxed(&rows[i], columns);
+        if i == selected {
+            line = crate::display::highlight(&line);
+        }
+        drawing.lines.push(line);
+    }
+}
+
+/// A level made of a summary and a list to dig into.
+struct Listing {
+    title: String,
+    summary: Vec<Line>,
+    list_title: &'static str,
+    /// The names of the columns.
+    header: String,
+    items: Vec<Item>,
+    rows: Vec<Line>,
+    /// Said instead of everything else if there is nothing to show.
+    gone: Option<&'static str>,
+}
+
+impl Listing {
+    fn new(title: String, summary: Vec<Line>, list_title: &'static str, header: String) -> Self {
+        Listing {
+            title,
+            summary,
+            list_title,
+            header,
+            items: Vec::new(),
+            rows: Vec::new(),
+            gone: None,
+        }
+    }
+
+    fn gone(reason: &'static str) -> Self {
+        Listing {
+            gone: Some(reason),
+            ..Listing::new(String::new(), Vec::new(), "", String::new())
+        }
+    }
+
+    fn add(&mut self, item: Item, row: Line) {
+        self.items.push(item);
+        self.rows.push(row);
+    }
+
+    fn draw(&self, columns: usize, rows: usize, selected: usize) -> Drawing {
+        if let Some(reason) = self.gone {
+            return Drawing::message(reason);
+        }
+        let mut lines = panel(&self.title, &self.summary, columns);
+        // A small window shows the list only.
+        if lines.len() + 8 > rows {
+            lines.clear();
+        }
+        let mut drawing = Drawing {
+            lines,
+            clicks: Vec::new(),
+        };
+        let title = [span(TITLE, self.list_title)];
+        drawing.lines.push(edge('╭', '╮', &title, columns));
+        let header = [span(MUTED, self.header.clone())];
+        drawing.lines.push(boxed(&header, columns));
+        let space = rows.saturating_sub(drawing.lines.len() + 1);
+        let keys: Vec<String> = self.items.iter().map(|item| item.key.clone()).collect();
+        list_rows(&mut drawing, &keys, &self.rows, selected, space, columns);
+        if self.rows.is_empty() {
+            let nothing = [span(MUTED, "nothing to show")];
+            drawing.lines.push(boxed(&nothing, columns));
+        }
+        drawing.lines.push(edge('╰', '╯', &[], columns));
+        drawing
+    }
 }
 
 /// One level with what is selected on it.
@@ -166,8 +292,7 @@ impl Frame {
     pub fn selected_pid(&self, items: &[Item]) -> Option<u32> {
         match self.level {
             Level::Space(pid) => Some(pid),
-            Level::Program(_) => self.selected(items)?.key.parse().ok(),
-            _ => None,
+            _ => self.selected(items)?.pid,
         }
     }
 
@@ -209,7 +334,7 @@ impl Frame {
     }
 
     /// Draws the level and returns what can be selected on it.
-    pub fn render(&mut self, context: Context) -> (Drawing, Vec<Item>) {
+    pub fn render(&mut self, mut context: Context) -> (Drawing, Vec<Item>) {
         let level = self.level.clone();
         let found = match level {
             Level::Overview => findings::find(&context),
@@ -219,11 +344,23 @@ impl Frame {
             Level::Space(pid) => memory::mappings(pid),
             _ => Ok(Vec::new()),
         };
-        let items = match &level {
-            Level::Overview => overview::items(&context, &found),
-            Level::Memory => ram::memory_items(&context),
-            Level::Program(name) => ram::program_items(&context, name),
-            Level::Space(_) => space::items(mappings.as_deref().unwrap_or_default()),
+        let mut listing = match &level {
+            Level::Network => Some(network::overview(&context)),
+            Level::Sockets(owner) => Some(network::of_owner(&context, *owner)),
+            Level::Files => Some(files::filesystems(&context)),
+            Level::Mount(path) => Some(files::users_of(&context, path)),
+            Level::OpenFiles(pid, path) => Some(files::of_process(&context, *pid, path)),
+            Level::Services => Some(services::all(&context)),
+            Level::Service(path) => Some(services::one(&context, path)),
+            Level::Overview | Level::Memory | Level::Program(_) | Level::Space(_) => None,
+        };
+        let items = match (&level, &mut listing) {
+            (_, Some(listing)) => std::mem::take(&mut listing.items),
+            (Level::Overview, _) => overview::items(&context, &found),
+            (Level::Memory, _) => ram::memory_items(&context),
+            (Level::Program(name), _) => ram::program_items(&context, name),
+            (Level::Space(_), _) => space::items(mappings.as_deref().unwrap_or_default()),
+            _ => Vec::new(),
         };
 
         // Keep the selection on the same thing although lists are re-sorted.
@@ -242,32 +379,54 @@ impl Frame {
             .filter(|_| self.explain)
             .map(|item| item.explanation);
 
-        let mut drawing = match &level {
-            Level::Overview => overview::render(
+        // Lower levels show the explanation below, so they get less room.
+        let below = match explanation {
+            Some(text) if level != Level::Overview => {
+                let content: Vec<Line> = words(text, context.columns.saturating_sub(4))
+                    .into_iter()
+                    .map(|line| vec![span(TEXT, line)])
+                    .collect();
+                panel("What is this?  (e closes)", &content, context.columns)
+            }
+            _ => Vec::new(),
+        };
+        let rows = context.rows;
+        context.rows = rows.saturating_sub(below.len());
+
+        let mut drawing = match (&level, listing) {
+            (_, Some(mut listing)) => {
+                // The list was drawn from the items that were just taken out.
+                listing.items = items;
+                let drawing = listing.draw(context.columns, context.rows, row);
+                return (finish(drawing, below, rows), listing.items);
+            }
+            (Level::Overview, _) => overview::render(
                 &context,
                 &found,
                 selected.map_or("", |item| &item.key),
                 explanation,
             ),
-            Level::Memory => ram::memory_level(&context, &items, row),
-            Level::Program(name) => ram::program_level(&context, name, row),
-            Level::Space(pid) => space::render(&context, *pid, &mappings, row, &mut self.scroll),
+            (Level::Memory, _) => ram::memory_level(&context, &items, row),
+            (Level::Program(name), _) => ram::program_level(&context, name, row),
+            (Level::Space(pid), _) => {
+                space::render(&context, *pid, &mappings, row, &mut self.scroll)
+            }
+            _ => Drawing::message(""),
         };
-
-        // Lower levels show the explanation below the picture.
-        if let (Some(text), false) = (explanation, level == Level::Overview) {
-            let content: Vec<Line> = words(text, context.columns.saturating_sub(4))
-                .into_iter()
-                .map(|line| vec![span(TEXT, line)])
-                .collect();
-            let box_lines = panel("What is this?  (e closes)", &content, context.columns);
-            drawing
-                .lines
-                .resize(context.rows.saturating_sub(box_lines.len()), Line::new());
-            drawing.lines.extend(box_lines);
-        }
+        drawing = finish(drawing, below, rows);
         (drawing, items)
     }
+}
+
+/// Puts the explanation at the bottom of the screen.
+fn finish(mut drawing: Drawing, below: Vec<Line>, rows: usize) -> Drawing {
+    if !below.is_empty() {
+        drawing
+            .lines
+            .resize(rows.saturating_sub(below.len()), Line::new());
+        drawing.lines.extend(below);
+    }
+    drawing
 }
 
 #[cfg(test)]
@@ -279,10 +438,8 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(i, &group)| Item {
-                key: i.to_string(),
                 group,
-                goto: Goto::Nothing,
-                explanation: "",
+                ..Item::new(i.to_string(), Goto::Nothing, "")
             })
             .collect()
     }
@@ -309,6 +466,21 @@ mod tests {
         let mut frame = Frame::new(Level::Memory);
         assert!(!frame.click(&list, Click::Select("1".to_string())));
         assert!(frame.click(&list, Click::Select("1".to_string())));
+    }
+
+    #[test]
+    fn long_lists_scroll_to_the_selection() {
+        let mut listing = Listing::new("T".to_string(), Vec::new(), "L", "H".to_string());
+        for i in 0..40 {
+            let item = Item::new(i.to_string(), Goto::Nothing, "");
+            listing.add(item, vec![span(TEXT, format!("row{i}."))]);
+        }
+        let drawing = listing.draw(40, 20, 33);
+        let text: Vec<String> = drawing.lines.iter().map(|l| paint(l, false)).collect();
+        assert!(text.len() <= 20);
+        assert!(text.iter().any(|line| line.contains("row33.")));
+        let clicked = Click::Select("33".to_string());
+        assert!(drawing.clicks.iter().any(|(_, click)| *click == clicked));
     }
 
     #[test]

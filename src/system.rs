@@ -1,6 +1,7 @@
 //! Machine-wide figures for the dashboard.
 
 use std::ffi::{c_char, CString};
+use std::os::unix::fs::MetadataExt;
 
 use crate::process::{field, read_lossy, sanitize, uptime_seconds};
 
@@ -164,28 +165,39 @@ pub fn io_counters() -> IoCounters {
 /// A mounted filesystem on a disk.
 pub struct Mount {
     pub path: String,
+    /// The partition or volume mounted there.
+    pub source: String,
+    /// The type of filesystem.
+    pub kind: String,
+    pub size_kib: u64,
+    /// What normal users can still write.
+    pub free_kib: u64,
     /// How full it is, counted like `df` does.
     pub used_percent: f64,
+    /// Matches the files that are on it.
+    pub device: u64,
 }
 
-/// The mount points of real devices in `/proc/mounts`, each device once.
-fn parse_mounts(text: &str) -> Vec<String> {
+/// Source, mount point and type of the real devices in `/proc/mounts`, each
+/// device once.
+fn parse_mounts(text: &str) -> Vec<(&str, String, &str)> {
     let mut devices = Vec::new();
     text.lines()
         .filter_map(|line| {
             let mut parts = line.split_whitespace();
-            let (device, path) = (parts.next()?, parts.next()?);
+            let (device, path, kind) = (parts.next()?, parts.next()?, parts.next()?);
             // Loop devices hold packaged programs, which are always full.
             let real = device.starts_with("/dev/") && !device.starts_with("/dev/loop");
             (real && !devices.contains(&device)).then(|| {
                 devices.push(device);
-                path.replace("\\040", " ")
+                (device, path.replace("\\040", " "), kind)
             })
         })
         .collect()
 }
 
-fn used_percent(path: &str) -> Option<f64> {
+/// Size, free space and fill level in KiB and percent.
+fn usage_of(path: &str) -> Option<(u64, u64, f64)> {
     extern "C" {
         fn statvfs(path: *const c_char, buffer: *mut u64) -> i32;
     }
@@ -196,18 +208,26 @@ fn used_percent(path: &str) -> Option<f64> {
     if unsafe { statvfs(path.as_ptr(), buffer.as_mut_ptr()) } != 0 {
         return None;
     }
-    let [_, _, blocks, free, available] = buffer[..5].try_into().ok()?;
+    let [_, fragment, blocks, free, available] = buffer[..5].try_into().ok()?;
     let used = blocks.saturating_sub(free);
-    Some((used as f64 / (used + available).max(1) as f64 * 100.0).ceil())
+    let percent = (used as f64 / (used + available).max(1) as f64 * 100.0).ceil();
+    let kib = |count: u64| count.saturating_mul(fragment) / 1024;
+    Some((kib(blocks), kib(available), percent))
 }
 
 pub fn mounts() -> Vec<Mount> {
     parse_mounts(&read("/proc/mounts"))
         .into_iter()
-        .filter_map(|path| {
+        .filter_map(|(source, path, kind)| {
+            let (size_kib, free_kib, used_percent) = usage_of(&path)?;
             Some(Mount {
-                used_percent: used_percent(&path)?,
+                device: std::fs::metadata(&path).ok()?.dev(),
                 path: sanitize(&path),
+                source: sanitize(source),
+                kind: sanitize(kind),
+                size_kib,
+                free_kib,
+                used_percent,
             })
         })
         .collect()
@@ -315,8 +335,11 @@ mod tests {
         let mounts = "/dev/sda1 / ext4 rw 0 0\n/dev/sda1 /again ext4 rw 0 0\n\
                       /dev/loop0 /snap/x squashfs ro 0 0\nproc /proc proc rw 0 0\n\
                       /dev/sdb1 /media/my\\040disk vfat rw 0 0\n";
-        assert_eq!(parse_mounts(mounts), ["/", "/media/my disk"]);
-        assert!(used_percent("/").is_some_and(|p| (0.0..=100.0).contains(&p)));
+        let paths: Vec<String> = parse_mounts(mounts).into_iter().map(|m| m.1).collect();
+        assert_eq!(paths, ["/", "/media/my disk"]);
+        assert!(
+            usage_of("/").is_some_and(|(size, free, p)| free <= size && (0.0..=100.0).contains(&p))
+        );
         let tcp = "sl local rem st\n0: A B 01 x\n1: A B 0A x\n2: A B 06 x\n";
         assert_eq!(parse_connections(tcp), (1, 1));
     }
