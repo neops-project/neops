@@ -52,6 +52,21 @@ pub fn truncate(text: &str, max: usize) -> String {
     }
 }
 
+/// Breaks text into lines of at most `columns` characters, between words.
+pub fn words(text: &str, columns: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match lines.last_mut() {
+            Some(line) if line.chars().count() + 1 + word.chars().count() <= columns => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(truncate(word, columns)),
+        }
+    }
+    lines
+}
+
 /// Wide characters would push panel borders out of place.
 pub fn narrow(text: &str) -> String {
     text.chars()
@@ -224,6 +239,11 @@ mod tests {
         for line in panel("a very long title indeed", &content, 20) {
             assert_eq!(width(&line), 20, "{}", paint(&line, false));
         }
+    }
+
+    #[test]
+    fn wraps_between_words() {
+        assert_eq!(words("a bb ccc dddddd", 4), ["a bb", "ccc", "ddd…"]);
     }
 
     #[test]

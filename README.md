@@ -26,7 +26,7 @@ A small prototype of a modern `ps`, written in Rust. Linux only, no external cra
 
 ## Task manager
 
-`--live` opens a full-screen task manager with four views:
+`--live` opens a full-screen task manager with five views:
 
 | View          | What it shows                                                  |
 |---------------|----------------------------------------------------------------|
@@ -34,14 +34,17 @@ A small prototype of a modern `ps`, written in Rust. Linux only, no external cra
 | 2 Graph       | parent, siblings and children of a process as connected boxes  |
 | 3 Memory map  | treemap of the memory (or CPU) used by each program            |
 | 4 Performance | CPU, cores, memory, network and disk over time                 |
+| 5 System      | zoomable map of programs, kernel and hardware, with findings   |
 
 It starts with all processes. Press `?` inside for this list:
 
 | Key                  | Action                                  |
 |----------------------|-----------------------------------------|
-| `1`-`4`, Tab         | switch view                             |
+| `1`-`5`, Tab         | switch view                             |
 | arrows, PgUp/Dn      | move around                             |
-| Enter                | details, or open what is selected       |
+| Enter, Esc           | details or dig deeper, and back         |
+| `v`                  | address space of the selected process   |
+| `e`                  | explain the selection (System view)     |
 | `/`                  | search by name, command, user or PID    |
 | `k`, `K`             | end a process (SIGTERM, SIGKILL)        |
 | `z`                  | freeze or resume                        |
@@ -61,6 +64,19 @@ text, or start with `--no-mouse`.
 Every signal asks for confirmation and only `y` sends it. Before acting, neops
 checks that the PID still belongs to the same process. It uses `stty` to read
 single key presses.
+
+## System map
+
+The top level shows the busiest programs, the four parts of the kernel
+(scheduler, memory, files, network) and the hardware below them. Dots on the
+lines move faster the more is going on. The findings list names problems in
+plain words; Enter on a finding goes to its cause.
+
+Memory can be dug into level by level: all of RAM split by use, the processes
+of a program with their real share of shared memory (PSS), and the address
+space of one process with every mapping. The last two are only fully visible
+for your own processes. Files and network do not have their own levels yet;
+they lead to the performance charts.
 
 ## Dashboard
 
@@ -100,6 +116,8 @@ frame or totals.
 - `src/tree.rs`: orders processes as a tree
 - `src/live/`: the task manager and its views
 - `src/actions.rs`: signals and priorities
+- `src/live/explore/`: the levels of the system map
+- `src/memory.rs`: physical memory and address spaces
 - `src/canvas.rs`: free-form drawing for the graph and treemap
 - `src/main.rs`: options, selection and sorting
 

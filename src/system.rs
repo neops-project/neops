@@ -1,5 +1,7 @@
 //! Machine-wide figures for the dashboard.
 
+use std::ffi::{c_char, CString};
+
 use crate::process::{field, read_lossy, sanitize, uptime_seconds};
 
 #[derive(Default)]
@@ -159,6 +161,85 @@ pub fn io_counters() -> IoCounters {
     }
 }
 
+/// A mounted filesystem on a disk.
+pub struct Mount {
+    pub path: String,
+    /// How full it is, counted like `df` does.
+    pub used_percent: f64,
+}
+
+/// The mount points of real devices in `/proc/mounts`, each device once.
+fn parse_mounts(text: &str) -> Vec<String> {
+    let mut devices = Vec::new();
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let (device, path) = (parts.next()?, parts.next()?);
+            // Loop devices hold packaged programs, which are always full.
+            let real = device.starts_with("/dev/") && !device.starts_with("/dev/loop");
+            (real && !devices.contains(&device)).then(|| {
+                devices.push(device);
+                path.replace("\\040", " ")
+            })
+        })
+        .collect()
+}
+
+fn used_percent(path: &str) -> Option<f64> {
+    extern "C" {
+        fn statvfs(path: *const c_char, buffer: *mut u64) -> i32;
+    }
+    let path = CString::new(path).ok()?;
+    // Larger than `struct statvfs`, which is made of 64-bit fields.
+    let mut buffer = [0u64; 32];
+    // SAFETY: the path ends in zero and the buffer is large enough.
+    if unsafe { statvfs(path.as_ptr(), buffer.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    let [_, _, blocks, free, available] = buffer[..5].try_into().ok()?;
+    let used = blocks.saturating_sub(free);
+    Some((used as f64 / (used + available).max(1) as f64 * 100.0).ceil())
+}
+
+pub fn mounts() -> Vec<Mount> {
+    parse_mounts(&read("/proc/mounts"))
+        .into_iter()
+        .filter_map(|path| {
+            Some(Mount {
+                used_percent: used_percent(&path)?,
+                path: sanitize(&path),
+            })
+        })
+        .collect()
+}
+
+/// Counts established and listening sockets in `/proc/net/tcp`.
+fn parse_connections(text: &str) -> (usize, usize) {
+    let states = text
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(3));
+    states.fold((0, 0), |(established, listening), state| match state {
+        "01" => (established + 1, listening),
+        "0A" => (established, listening + 1),
+        _ => (established, listening),
+    })
+}
+
+pub fn connections() -> (usize, usize) {
+    let four = parse_connections(&read("/proc/net/tcp"));
+    let six = parse_connections(&read("/proc/net/tcp6"));
+    (four.0 + six.0, four.1 + six.1)
+}
+
+/// Page faults since boot.
+pub fn page_faults() -> u64 {
+    read("/proc/vmstat")
+        .lines()
+        .find_map(|line| line.strip_prefix("pgfault "))
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(0)
+}
+
 fn read(path: &str) -> String {
     read_lossy(path).unwrap_or_default()
 }
@@ -227,6 +308,17 @@ mod tests {
         assert_eq!(parse_network(net, |name| name != "lo"), (100, 200));
         let disks = "8 0 sda 1 0 4 0 1 0 6 0\n8 1 sda1 1 0 4 0 1 0 6 0\n";
         assert_eq!(parse_disks(disks, |name| name == "sda"), (2048, 3072));
+    }
+
+    #[test]
+    fn reads_mounts_and_connections() {
+        let mounts = "/dev/sda1 / ext4 rw 0 0\n/dev/sda1 /again ext4 rw 0 0\n\
+                      /dev/loop0 /snap/x squashfs ro 0 0\nproc /proc proc rw 0 0\n\
+                      /dev/sdb1 /media/my\\040disk vfat rw 0 0\n";
+        assert_eq!(parse_mounts(mounts), ["/", "/media/my disk"]);
+        assert!(used_percent("/").is_some_and(|p| (0.0..=100.0).contains(&p)));
+        let tcp = "sl local rem st\n0: A B 01 x\n1: A B 0A x\n2: A B 06 x\n";
+        assert_eq!(parse_connections(tcp), (1, 1));
     }
 
     #[test]

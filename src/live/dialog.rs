@@ -200,9 +200,12 @@ impl Dialog {
             }
             Dialog::Help => {
                 for (keys, what) in [
-                    ("1-4, Tab", "switch between the four views"),
+                    ("1-5, Tab", "switch between the five views"),
                     ("↑↓ ← →", "move around"),
-                    ("Enter", "details, or open what is selected"),
+                    ("Enter", "details, or dig deeper"),
+                    ("Esc", "go back"),
+                    ("v", "see the address space of a process"),
+                    ("e", "explain the selection (System view)"),
                     ("/", "search by name, command, user or PID"),
                     ("k", "end a process (SIGTERM)"),
                     ("K", "force it to end (SIGKILL)"),
@@ -215,8 +218,7 @@ impl Dialog {
                     ("d", "show or hide the diagrams"),
                     ("space", "pause"),
                     ("+ -", "refresh faster or slower"),
-                    ("mouse", "click tabs, rows, boxes and tiles; wheel"),
-                    ("q", "quit"),
+                    ("mouse, q", "click things and use the wheel; quit"),
                 ] {
                     content.push(vec![span(CYAN, format!("{keys:<10}")), span(TEXT, what)]);
                 }

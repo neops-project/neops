@@ -5,8 +5,9 @@ use std::io;
 use std::time::Instant;
 
 use crate::detail::History;
+use crate::memory::{self, Physical};
 use crate::process::{self, Process, TICKS_PER_SECOND};
-use crate::system::{self, IoCounters, Monitor, Snapshot};
+use crate::system::{self, IoCounters, Monitor, Mount, Snapshot};
 
 /// How many readings of the machine are kept.
 const LENGTH: usize = 500;
@@ -41,6 +42,12 @@ pub struct Sampler {
     pub snapshot: Snapshot,
     pub series: Series,
     pub history: History,
+    pub physical: Physical,
+    pub mounts: Vec<Mount>,
+    pub connections: (usize, usize),
+    /// Page faults per second.
+    pub faults: VecDeque<f64>,
+    fault_count: u64,
 }
 
 impl Sampler {
@@ -61,6 +68,11 @@ impl Sampler {
             snapshot,
             series: Series::default(),
             history: History::default(),
+            physical: memory::physical(),
+            mounts: system::mounts(),
+            connections: system::connections(),
+            faults: VecDeque::new(),
+            fault_count: system::page_faults(),
         })
     }
 
@@ -103,6 +115,13 @@ impl Sampler {
         let memory = &self.snapshot.memory;
         let used = memory.used_kib as f64 / memory.total_kib.max(1) as f64 * 100.0;
         push(&mut series.memory, used);
+
+        self.physical = memory::physical();
+        self.mounts = system::mounts();
+        self.connections = system::connections();
+        let faults = system::page_faults();
+        push(&mut self.faults, rate(faults, self.fault_count));
+        self.fault_count = faults;
 
         self.taken = now;
         Ok(())

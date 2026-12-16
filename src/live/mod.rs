@@ -1,6 +1,7 @@
 //! The full-screen task manager.
 
 mod dialog;
+mod explore;
 mod graph;
 mod input;
 mod performance;
@@ -30,6 +31,8 @@ use treemap::Measure;
 const INTERVALS: [u64; 4] = [500, 1000, 2000, 5000];
 /// The dashboard is hidden if the list would get fewer rows than this.
 const MIN_LIST_ROWS: usize = 5;
+/// Time between pictures when something moves.
+const FRAME: Duration = Duration::from_millis(200);
 /// How long a message stays in the bottom line.
 const MESSAGE_TIME: Duration = Duration::from_secs(4);
 
@@ -39,13 +42,15 @@ enum Tab {
     Graph,
     Map,
     Performance,
+    System,
 }
 
-const TABS: [(Tab, &str); 4] = [
+const TABS: [(Tab, &str); 5] = [
     (Tab::Processes, "1 Processes"),
     (Tab::Graph, "2 Graph"),
     (Tab::Map, "3 Memory map"),
     (Tab::Performance, "4 Performance"),
+    (Tab::System, "5 System"),
 ];
 
 /// What a click on a part of the screen does.
@@ -55,6 +60,7 @@ enum Action {
     Select(u32),
     Focus(u32),
     Tile(String),
+    Explore(explore::Click),
     SortBy(Sort),
     /// Act like this key was pressed.
     Press(Key),
@@ -199,6 +205,9 @@ struct App {
     tile: usize,
     items: Vec<treemap::Item>,
     tiles: Vec<(usize, Rect)>,
+
+    explorer: explore::Explorer,
+    started: Instant,
 }
 
 impl App {
@@ -236,6 +245,8 @@ impl App {
             tile: 0,
             items: Vec::new(),
             tiles: Vec::new(),
+            explorer: explore::Explorer::default(),
+            started: Instant::now(),
         }
     }
 
@@ -255,6 +266,7 @@ impl App {
             Tab::Processes => self.draw_processes(columns, body_rows),
             Tab::Graph => self.draw_graph(columns, body_rows),
             Tab::Map => self.draw_map(columns, body_rows),
+            Tab::System => self.draw_system(columns, body_rows),
             Tab::Performance => Screen {
                 lines: performance::render(
                     &self.sampler.snapshot,
@@ -368,6 +380,7 @@ impl App {
                         ("n", "priority"),
                         ("s", "signal"),
                         ("t", "tree"),
+                        ("v", "memory"),
                         ("d", "diagrams"),
                     ],
                     Tab::Graph => &[
@@ -377,9 +390,18 @@ impl App {
                         ("k", "end"),
                         ("n", "priority"),
                         ("s", "signal"),
+                        ("v", "memory"),
                     ],
                     Tab::Map => &[("?", "help"), ("q", "quit"), ("enter", "open")],
                     Tab::Performance => &[("?", "help"), ("q", "quit"), ("+ -", "speed")],
+                    Tab::System => &[
+                        ("?", "help"),
+                        ("q", "quit"),
+                        ("↑↓←→", "select"),
+                        ("enter", "dig in"),
+                        ("esc", "back"),
+                        ("e", "explain"),
+                    ],
                 };
                 for (key, action) in keys {
                     line.push(span(ui::TEXT, " "));
@@ -558,6 +580,40 @@ impl App {
         }
     }
 
+    fn draw_system(&mut self, columns: usize, rows: usize) -> Screen {
+        let sampler = &self.sampler;
+        let drawing = self.explorer.render(explore::Context {
+            processes: &sampler.processes,
+            history: &sampler.history,
+            snapshot: &sampler.snapshot,
+            series: &sampler.series,
+            physical: sampler.physical,
+            mounts: &sampler.mounts,
+            connections: sampler.connections,
+            faults: &sampler.faults,
+            columns,
+            rows,
+            tick: (self.started.elapsed().as_millis() / FRAME.as_millis()) as usize,
+        });
+        Screen {
+            lines: drawing.lines,
+            clicks: drawing
+                .clicks
+                .into_iter()
+                .map(|(area, click)| (area, Action::Explore(click)))
+                .collect(),
+        }
+    }
+
+    /// Leaves the system map for another view.
+    fn leave_system(&mut self, goto: Option<explore::Goto>) {
+        match goto {
+            Some(explore::Goto::Performance) => self.tab = Tab::Performance,
+            Some(explore::Goto::Details(pid)) => self.open_details(pid),
+            _ => {}
+        }
+    }
+
     // Input.
 
     /// The process that actions apply to.
@@ -576,6 +632,7 @@ impl App {
                 self.cursor.pid
             }
             Tab::Graph => self.focus,
+            Tab::System => self.explorer.selected_pid(),
             Tab::Map | Tab::Performance => None,
         }?;
         self.find(pid).map(|p| Target {
@@ -664,6 +721,10 @@ impl App {
                 None => {}
             },
             Action::SortBy(sort) => self.options.sort = Some(sort),
+            Action::Explore(click) => {
+                let goto = self.explorer.click(click);
+                self.leave_system(goto);
+            }
         }
         true
     }
@@ -729,7 +790,7 @@ impl App {
         match key {
             Key::Char('q') => return false,
             Key::Char('?') => self.dialog = Some(Dialog::Help),
-            Key::Char(digit @ '1'..='4') => self.show(TABS[digit as usize - '1' as usize].0),
+            Key::Char(digit @ '1'..='5') => self.show(TABS[digit as usize - '1' as usize].0),
             Key::Tab => {
                 let at = TABS.iter().position(|(tab, _)| *tab == self.tab);
                 self.show(TABS[(at.unwrap_or(0) + 1) % TABS.len()].0);
@@ -752,6 +813,12 @@ impl App {
                 };
                 self.open_signal(Some(signal));
             }
+            Key::Char('v') if self.tab != Tab::System => {
+                if let Some(target) = self.target() {
+                    self.explorer.open(explore::Level::Space(target.pid));
+                    self.tab = Tab::System;
+                }
+            }
             Key::Char('n') => {
                 if let Some(target) = self.target() {
                     let nice = self.find(target.pid).map_or(0, |p| p.nice);
@@ -762,6 +829,10 @@ impl App {
                 Tab::Processes => self.processes_key(key),
                 Tab::Graph => self.graph_key(key),
                 Tab::Map => self.map_key(key),
+                Tab::System => {
+                    let goto = self.explorer.key(key);
+                    self.leave_system(goto);
+                }
                 Tab::Performance => {}
             },
         }
@@ -877,6 +948,8 @@ pub fn run(options: Options) -> io::Result<()> {
         out.flush()?;
 
         // Wait for input, the next refresh or a new window size.
+        let drawn = Instant::now();
+        let animated = app.tab == Tab::System && app.explorer.animates() && !app.paused;
         let keys = loop {
             let mut bytes = [0; 1024];
             let read = input.read(&mut bytes)?;
@@ -888,6 +961,9 @@ pub fn run(options: Options) -> io::Result<()> {
             if due || app.refresh_at.is_some_and(|at| Instant::now() >= at) {
                 app.refresh_at = None;
                 app.sampler.refresh()?;
+                break Vec::new();
+            }
+            if animated && drawn.elapsed() >= FRAME {
                 break Vec::new();
             }
             if crate::terminal_size().is_some_and(|size| size != (columns, rows)) {

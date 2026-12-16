@@ -6,6 +6,7 @@ mod dashboard;
 mod detail;
 mod display;
 mod live;
+mod memory;
 mod process;
 mod system;
 mod tree;

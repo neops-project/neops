@@ -7,7 +7,7 @@ use crate::display::format_memory;
 use crate::system::Snapshot;
 use crate::ui::*;
 
-fn format_rate(bytes: f64) -> String {
+pub fn format_rate(bytes: f64) -> String {
     match bytes {
         b if b < 1024.0 => format!("{b:.0} B/s"),
         b if b < 1024.0 * 1024.0 => format!("{:.1} K/s", b / 1024.0),
