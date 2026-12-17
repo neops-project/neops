@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 
 use crate::columns::{self, Column, Format, Key, Order};
+use crate::extra;
 use crate::select::{self, Selection};
 use crate::serve;
 use crate::table::{Headers, Threads, Tree, Width};
@@ -133,6 +134,9 @@ impl Options {
         for column in &mut columns {
             match column.key {
                 Key::User | Key::Ruser | Key::Group | Key::Rgroup | Key::Wchan if self.numeric => {
+                    column.right = true;
+                }
+                Key::Extra(extra) if self.numeric && extra::is_name(extra) => {
                     column.right = true;
                 }
                 key if self.signal_names && columns::is_signals(key) => {
@@ -403,6 +407,28 @@ impl Parser<'_> {
         Ok(())
     }
 
+    /// BSD's `O` sorts by one-letter keys, or else adds columns like `-O`.
+    fn sort_or_preload(&mut self, list: &str) -> Result<(), String> {
+        let letters = list.strip_prefix(['+', '-']).unwrap_or(list);
+        // A single letter is a key even where a column has that name.
+        if letters.len() == 1
+            || Column::named(list.split([',', '=']).next().unwrap_or("")).is_none()
+        {
+            if let Some(mut orders) = columns::letter_orders(letters) {
+                if list.starts_with('-') {
+                    orders[0].descending = true;
+                }
+                self.options.order.extend(orders);
+                return Ok(());
+            }
+            if letters.len() == 1 || list.starts_with(['+', '-']) {
+                return Err("bad sorting code".into());
+            }
+        }
+        self.bsd_preload = true;
+        self.preload(list)
+    }
+
     /// `-O` and `O`.
     fn preload(&mut self, list: &str) -> Result<(), String> {
         let chosen = std::mem::take(&mut self.custom);
@@ -419,12 +445,21 @@ impl Parser<'_> {
                 Some((name, header)) => (name, Some(header)),
                 None => (item, None),
             };
-            let column = Column::named(name)
+            let (name, width) = match name.split_once(':') {
+                Some((name, width)) => (name, Some(width)),
+                None => (name, None),
+            };
+            let mut column = Column::named(name)
                 .ok_or_else(|| format!("unknown user-defined format specifier \"{name}\""))?;
-            self.custom.push(match header {
-                Some(header) => column.titled(header),
-                None => column,
-            });
+            if let Some(header) = header {
+                column = column.titled(header);
+            }
+            // A width given holds also where the header is wider.
+            if let Some(width) = width {
+                let width = width.parse().ok().filter(|&w| w > 0);
+                column.width = width.ok_or("column widths must be unsigned decimal numbers")?;
+            }
+            self.custom.push(column);
         }
         Ok(())
     }
@@ -648,10 +683,7 @@ impl Parser<'_> {
                 'Z' => self.options.label = true,
                 'L' => self.options.list_columns = true,
                 'V' => self.options.version = true,
-                'O' => {
-                    self.bsd_preload = true;
-                    return self.preload(&value("a list of columns")?);
-                }
+                'O' => return self.sort_or_preload(&value("a list of columns")?),
                 'p' => return self.pids(&value("a list of process IDs")?),
                 'U' => return self.user_list(&value("a list of users")?),
                 'o' => return self.format(&value("a list of columns")?),
@@ -1175,6 +1207,36 @@ mod tests {
         assert!(read("--signames s").unwrap().signal_names);
         assert_eq!(read("-D %F").unwrap().date_format.as_deref(), Some("%F\0"));
         assert_eq!(read("--rows 5 --headers").unwrap().rows, Some(5));
+    }
+
+    #[test]
+    fn takes_the_width_of_a_column() {
+        let widths = |line: &str| {
+            let columns = read(line).unwrap().columns();
+            columns.iter().map(|c| c.width).collect::<Vec<_>>()
+        };
+        assert_eq!(widths("-o comm:3,user:20"), [3, 20]);
+        assert_eq!(headers(&read("-o comm:3=A:5").unwrap()), ["A:5"]);
+        for wrong in ["-o comm:0", "-o comm:", "-o comm:x"] {
+            assert!(read(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn sorts_by_the_letters_of_old() {
+        let keys = |line: &str| {
+            let o = read(line).unwrap();
+            let orders = o.order.iter().map(|o| (o.key, o.descending));
+            orders.collect::<Vec<_>>()
+        };
+        assert_eq!(keys("O-r"), [(Key::Rss, true)]);
+        assert_eq!(keys("Orp"), [(Key::Rss, false), (Key::Pid, false)]);
+        // A column's name adds the column instead.
+        assert!(keys("O rss").is_empty());
+        assert_eq!(headers(&read("O rss").unwrap())[1], "RSS");
+        assert!(read("O-r,p").is_err());
+        assert!(read("O+rss").is_err());
+        assert_eq!(keys("Oc"), [(Key::Args, false)]);
     }
 
     #[test]

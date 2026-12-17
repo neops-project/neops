@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::extra::{self, Extra};
 use crate::process::{self, read_lossy, sanitize, tty_name, Process, TICKS_PER_SECOND as HZ};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +80,15 @@ pub enum Key {
     InstructionPointer,
     /// `TMOUT` and `ALARM`, which Linux has no values for.
     Unused,
+    /// `%CPU` in tenths, and with three decimals without and with what ended
+    /// children used.
+    /// Processor time in seconds.
+    Times,
+    CpuTenths,
+    CpuFine,
+    CpuFineAll,
+    /// Another of the rarer columns.
+    Extra(Extra),
 }
 
 /// The columns that hold a set of signals.
@@ -206,6 +216,193 @@ const SPECS: &[Spec] = &[
     Spec("eip", "EIP", 16, RIGHT, Key::InstructionPointer),
     Spec("tmout", "TMOUT", 5, RIGHT, Key::Unused),
     Spec("alarm", "ALARM", 5, RIGHT, Key::Unused),
+    Spec("atime", "TIME", 8, RIGHT, Key::Time),
+    Spec("cputimes", "TIME", 8, RIGHT, Key::Times),
+    Spec("times", "TIME", 8, RIGHT, Key::Times),
+    Spec("cgname", "CGNAME", 27, LEFT, Key::Cgroup),
+    Spec("intpri", "PRI", 3, RIGHT, Key::Opri),
+    Spec("tsig", "PENDING", 16, RIGHT, Key::Pending),
+    Spec("start_stack", "STACKP", 16, RIGHT, Key::StackStart),
+    Spec("wname", "WCHAN", 6, LEFT, Key::Wchan),
+    Spec("uid_hack", "UID", 8, LEFT, Key::User),
+    Spec("longtname", "TTY", 8, LEFT, Key::Tty),
+    Spec("tty8", "TTY", 8, LEFT, Key::Tty),
+    Spec("tsiz", "TSIZ", 4, RIGHT, Key::Trs),
+    Spec("trss", "TRSS", 4, RIGHT, Key::Trs),
+    Spec("m_trs", "TRS", 5, RIGHT, Key::Trs),
+    Spec("dsiz", "DSIZ", 4, RIGHT, Key::Drs),
+    Spec("m_drs", "DRS", 5, RIGHT, Key::Drs),
+    Spec("lastcpu", "C", 3, RIGHT, Key::Psr),
+    Spec("cpuid", "CPUID", 5, RIGHT, Key::Psr),
+    Spec("util", "C", 2, RIGHT, Key::C),
+    Spec("sgi_rss", "RSS", 4, LEFT, Key::Rss),
+    Spec("tgid", "TGID", 7, RIGHT, Key::Pid),
+    Spec("pagein", "PAGEIN", 6, RIGHT, Key::MajorFaults),
+    Spec("zone", "ZONE", 31, LEFT, Key::Label),
+    Spec("cp", "CP", 3, RIGHT, Key::CpuTenths),
+    Spec("cuu", "%CUU", 6, RIGHT, Key::CpuFine),
+    Spec("cuc", "%CUC", 7, RIGHT, Key::CpuFineAll),
+    Spec("ag_id", "AGID", 5, RIGHT, Key::Extra(Extra::AutogroupId)),
+    Spec(
+        "ag_nice",
+        "AGNI",
+        4,
+        RIGHT,
+        Key::Extra(Extra::AutogroupNice),
+    ),
+    Spec("exe", "EXE", 27, LEFT, Key::Extra(Extra::Exe)),
+    Spec("fname", "COMMAND", 8, LEFT, Key::Extra(Extra::ShortName)),
+    Spec("suid", "SUID", 5, RIGHT, Key::Extra(Extra::SavedUid)),
+    Spec("svuid", "SVUID", 5, RIGHT, Key::Extra(Extra::SavedUid)),
+    Spec("suser", "SUSER", 8, LEFT, Key::Extra(Extra::SavedUser)),
+    Spec("svuser", "SVUSER", 8, LEFT, Key::Extra(Extra::SavedUser)),
+    Spec("fuid", "FUID", 5, RIGHT, Key::Extra(Extra::FilesystemUid)),
+    Spec("fsuid", "FSUID", 5, RIGHT, Key::Extra(Extra::FilesystemUid)),
+    Spec("fuser", "FUSER", 8, LEFT, Key::Extra(Extra::FilesystemUser)),
+    Spec(
+        "fsuser",
+        "FSUSER",
+        8,
+        LEFT,
+        Key::Extra(Extra::FilesystemUser),
+    ),
+    Spec("sgid", "SGID", 5, RIGHT, Key::Extra(Extra::SavedGid)),
+    Spec("svgid", "SVGID", 5, RIGHT, Key::Extra(Extra::SavedGid)),
+    Spec("sgroup", "SGROUP", 8, LEFT, Key::Extra(Extra::SavedGroup)),
+    Spec("svgroup", "SVGROUP", 8, LEFT, Key::Extra(Extra::SavedGroup)),
+    Spec("fgid", "FGID", 5, RIGHT, Key::Extra(Extra::FilesystemGid)),
+    Spec("fsgid", "FSGID", 5, RIGHT, Key::Extra(Extra::FilesystemGid)),
+    Spec(
+        "fgroup",
+        "FGROUP",
+        8,
+        LEFT,
+        Key::Extra(Extra::FilesystemGroup),
+    ),
+    Spec(
+        "fsgroup",
+        "FSGROUP",
+        8,
+        LEFT,
+        Key::Extra(Extra::FilesystemGroup),
+    ),
+    Spec(
+        "supgid",
+        "SUPGID",
+        20,
+        LEFT,
+        Key::Extra(Extra::MoreGroupIds),
+    ),
+    Spec("supgrp", "SUPGRP", 40, LEFT, Key::Extra(Extra::MoreGroups)),
+    Spec("luid", "LUID", 5, RIGHT, Key::Extra(Extra::LoginUid)),
+    Spec("lsession", "SESSION", 11, LEFT, Key::Extra(Extra::Session)),
+    Spec("seat", "SEAT", 11, LEFT, Key::Extra(Extra::Seat)),
+    Spec("machine", "MACHINE", 31, LEFT, Key::Extra(Extra::Machine)),
+    Spec("ouid", "OWNER", 5, LEFT, Key::Extra(Extra::Owner)),
+    Spec("slice", "SLICE", 31, LEFT, Key::Extra(Extra::Slice)),
+    Spec("uunit", "UUNIT", 31, LEFT, Key::Extra(Extra::UserUnit)),
+    Spec("lxc", "LXC", 8, LEFT, Key::Extra(Extra::Container)),
+    Spec("lim", "LIM", 5, RIGHT, Key::Extra(Extra::MemoryLimit)),
+    Spec("oom", "OOM", 4, RIGHT, Key::Extra(Extra::OomScore)),
+    Spec(
+        "oomadj",
+        "OOMADJ",
+        5,
+        RIGHT,
+        Key::Extra(Extra::OomAdjustment),
+    ),
+    Spec("pss", "PSS", 5, RIGHT, Key::Extra(Extra::ProportionalSize)),
+    Spec("uss", "USS", 5, RIGHT, Key::Extra(Extra::UniqueSize)),
+    Spec("rbytes", "RBYTES", 5, RIGHT, Key::Extra(Extra::ReadBytes)),
+    Spec(
+        "rchars",
+        "RCHARS",
+        5,
+        RIGHT,
+        Key::Extra(Extra::ReadCharacters),
+    ),
+    Spec("rops", "ROPS", 5, RIGHT, Key::Extra(Extra::ReadCalls)),
+    Spec("wbytes", "WBYTES", 5, RIGHT, Key::Extra(Extra::WriteBytes)),
+    Spec(
+        "wchars",
+        "WCHARS",
+        5,
+        RIGHT,
+        Key::Extra(Extra::WrittenCharacters),
+    ),
+    Spec("wops", "WOPS", 5, RIGHT, Key::Extra(Extra::WriteCalls)),
+    Spec(
+        "wcbytes",
+        "WCBYTES",
+        5,
+        RIGHT,
+        Key::Extra(Extra::CancelledBytes),
+    ),
+    Spec(
+        "cgroupns",
+        "CGROUPNS",
+        10,
+        RIGHT,
+        Key::Extra(Extra::Namespace("cgroup")),
+    ),
+    Spec(
+        "ipcns",
+        "IPCNS",
+        10,
+        RIGHT,
+        Key::Extra(Extra::Namespace("ipc")),
+    ),
+    Spec(
+        "mntns",
+        "MNTNS",
+        10,
+        RIGHT,
+        Key::Extra(Extra::Namespace("mnt")),
+    ),
+    Spec(
+        "netns",
+        "NETNS",
+        10,
+        RIGHT,
+        Key::Extra(Extra::Namespace("net")),
+    ),
+    Spec(
+        "pidns",
+        "PIDNS",
+        10,
+        RIGHT,
+        Key::Extra(Extra::Namespace("pid")),
+    ),
+    Spec(
+        "timens",
+        "TIMENS",
+        10,
+        RIGHT,
+        Key::Extra(Extra::Namespace("time")),
+    ),
+    Spec(
+        "userns",
+        "USERNS",
+        10,
+        RIGHT,
+        Key::Extra(Extra::Namespace("user")),
+    ),
+    Spec(
+        "utsns",
+        "UTSNS",
+        10,
+        RIGHT,
+        Key::Extra(Extra::Namespace("uts")),
+    ),
+    Spec("size", "SIZE", 5, RIGHT, Key::Extra(Extra::SwapSize)),
+    Spec("m_size", "SIZE", 5, RIGHT, Key::Extra(Extra::VirtualBytes)),
+    Spec("numa", "NUMA", 4, RIGHT, Key::Extra(Extra::Node)),
+    Spec("sgi_p", "P", 1, RIGHT, Key::Extra(Extra::RunningOn)),
+    Spec("tty4", "TTY", 4, LEFT, Key::Extra(Extra::ShortTty)),
+    Spec("pri_foo", "FOO", 3, RIGHT, Key::Extra(Extra::PriorityFoo)),
+    Spec("pri_bar", "BAR", 3, RIGHT, Key::Extra(Extra::PriorityBar)),
+    Spec("pri_baz", "BAZ", 3, RIGHT, Key::Extra(Extra::PriorityBaz)),
+    Spec("pri_api", "API", 3, RIGHT, Key::Extra(Extra::PriorityApi)),
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -395,6 +592,7 @@ pub fn of(key: Key) -> Of {
         | Tty | Cgroup | StackStart => Of::Process,
         Tid | Stat | State | Nice | Pri | Opri | Priority | Psr | Wchan | Class | Sched
         | Rtprio | Blocked | Ignored | Caught | StackPointer | InstructionPointer => Of::Thread,
+        Extra(extra) => extra::of(extra),
         _ => Of::Either,
     }
 }
@@ -573,16 +771,19 @@ fn terminal(number: u32) -> String {
 
 /// What the C library knows about the user's terminal, which `ps` goes by.
 pub mod locale {
-    use std::ffi::{c_char, c_int, CStr};
+    use std::cmp::Ordering;
+    use std::ffi::{c_char, c_int, CStr, CString};
     use std::sync::OnceLock;
 
     extern "C" {
         fn setlocale(category: c_int, locale: *const c_char) -> *mut c_char;
         fn nl_langinfo(item: c_int) -> *const c_char;
         fn wcwidth(c: c_int) -> c_int;
+        fn strcoll(first: *const c_char, second: *const c_char) -> c_int;
     }
 
     const LC_CTYPE: c_int = 0;
+    const LC_COLLATE: c_int = 3;
     const CODESET: c_int = 14;
 
     /// Whether text may go beyond ASCII.
@@ -596,6 +797,20 @@ pub mod locale {
                 CStr::from_ptr(nl_langinfo(CODESET)).to_bytes() == b"UTF-8"
             }
         })
+    }
+
+    /// Which of two words comes first in the user's language.
+    pub fn compare(first: &str, second: &str) -> Ordering {
+        static SET: OnceLock<()> = OnceLock::new();
+        SET.get_or_init(|| {
+            // SAFETY: gets a valid string.
+            unsafe { setlocale(LC_COLLATE, c"".as_ptr()) };
+        });
+        let word = |text: &str| CString::new(text).unwrap_or_default();
+        let (a, b) = (word(first), word(second));
+        // SAFETY: both strings end in a NUL and outlive the call.
+        let found = unsafe { strcoll(a.as_ptr(), b.as_ptr()) };
+        found.cmp(&0)
     }
 
     /// The places a character takes on a terminal: none, one or two.
@@ -694,6 +909,16 @@ fn label(p: &Process, utf8: bool) -> String {
     }
 }
 
+/// Processor use in percent with three decimals.
+fn fine(ticks: u64, age: u64) -> String {
+    // Rounded here, while `%cpu` is cut off, as `ps` has it.
+    let percent = match age {
+        0 => 0.0,
+        age => ticks as f64 * 100.0 / age as f64,
+    };
+    format!("{:.3}", percent.min(99.999))
+}
+
 /// The short names `ps` has for the scheduling policies.
 fn class(policy: u32) -> &'static str {
     const CLASSES: [&str; 7] = ["TS", "FF", "RR", "B", "ISO", "IDL", "DLN"];
@@ -782,11 +1007,27 @@ pub fn value(column: &Column, p: &Process, context: &Context) -> String {
         Key::StackPointer => format!("{:016x}", p.stack_pointer),
         Key::InstructionPointer => format!("{:016x}", p.instruction_pointer),
         Key::Unused => "-".to_string(),
+        Key::Times => (context.ticks(p) / HZ).to_string(),
+        Key::CpuTenths => context.cpu(p).min(999).to_string(),
+        Key::CpuFine => fine(p.cpu_ticks, context.uptime.saturating_sub(p.start_time)),
+        Key::CpuFineAll => fine(
+            p.cpu_ticks + p.child_ticks,
+            context.uptime.saturating_sub(p.start_time),
+        ),
+        Key::Extra(extra) => {
+            let user = |id| context.user(id);
+            let group = |id| context.group(id);
+            let names = extra::Names {
+                user: &user,
+                group: &group,
+            };
+            extra::value(extra, p, &names)
+        }
         // These three come padded from `ps`, so a column before them that is
         // too wide cannot take their room.
-        Key::Cpu => format!("{:>4}", tenths(context.cpu(p))),
+        Key::Cpu => tenths(context.cpu(p)),
         Key::C => (context.cpu(p) / 10).min(99).to_string(),
-        Key::Mem => format!("{:>4}", tenths(context.memory(p))),
+        Key::Mem => tenths(context.memory(p)),
         Key::Rss => p.rss_kib.to_string(),
         Key::Vsz => p.virtual_kib.to_string(),
         Key::Stat => state_letters(p),
@@ -870,7 +1111,8 @@ fn number(key: Key, p: &Process, context: &Context) -> Option<i64> {
     let number = match key {
         Key::Pid => p.pid as i64,
         Key::Tid => p.tid as i64,
-        Key::Flags => ((p.flags >> 6) & 7) as i64,
+        // All of them, not only the few that `F` shows.
+        Key::Flags => p.flags as i64,
         Key::Opri | Key::Priority => p.priority as i64,
         Key::Sz => p.virtual_kib as i64,
         Key::Tpgid => p.foreground_group,
@@ -883,6 +1125,7 @@ fn number(key: Key, p: &Process, context: &Context) -> Option<i64> {
         Key::StackPointer => p.stack_pointer as i64,
         Key::InstructionPointer => p.instruction_pointer as i64,
         Key::Unused => 0,
+        Key::Extra(extra) => return extra::number(extra, p),
         Key::MajorFaults => p.major_faults as i64,
         Key::MinorFaults => p.minor_faults as i64,
         Key::Trs => p.code_bytes as i64,
@@ -892,10 +1135,14 @@ fn number(key: Key, p: &Process, context: &Context) -> Option<i64> {
         Key::Ruid => p.real_uid as i64,
         Key::Gid => p.gid as i64,
         Key::Rgid => p.real_gid as i64,
-        Key::Cpu | Key::C => context.cpu(p) as i64,
+        // Finer than what is shown, so that it also tells the idle apart.
+        Key::Cpu | Key::C | Key::CpuTenths | Key::CpuFine | Key::CpuFineAll => {
+            let age = context.uptime.saturating_sub(p.start_time);
+            (context.ticks(p) * 1_000_000).checked_div(age).unwrap_or(0) as i64
+        }
         Key::Mem | Key::Rss => p.rss_kib as i64,
         Key::Vsz => p.virtual_kib as i64,
-        Key::Time | Key::BsdTime => p.cpu_ticks as i64,
+        Key::Time | Key::BsdTime | Key::Times => p.cpu_ticks as i64,
         // Started earlier means running longer.
         Key::Etime | Key::Etimes => -(p.start_time as i64),
         Key::Start | Key::StartTime | Key::BsdStart | Key::Lstart => p.start_time as i64,
@@ -905,7 +1152,6 @@ fn number(key: Key, p: &Process, context: &Context) -> Option<i64> {
         Key::Psr => p.processor as i64,
         Key::Pgid => p.group_id as i64,
         Key::Sid => p.session as i64,
-        Key::Tty => p.tty_nr as i64,
         _ => return None,
     };
     Some(number)
@@ -916,6 +1162,51 @@ fn number(key: Key, p: &Process, context: &Context) -> Option<i64> {
 pub struct Order {
     pub key: Key,
     pub descending: bool,
+}
+
+/// The keys of BSD's `O`, one letter each, such as `rp`.
+pub fn letter_orders(letters: &str) -> Option<Vec<Order>> {
+    let mut seen = String::new();
+    let orders: Option<Vec<Order>> = letters
+        .chars()
+        .map(|letter| {
+            // `ps` takes each letter once.
+            if seen.contains(letter) {
+                return None;
+            }
+            seen.push(letter);
+            let key = match letter {
+                'c' => Key::Args,
+                'C' => Key::Cpu,
+                'f' => Key::Flags,
+                'g' => Key::Pgid,
+                'G' => Key::Tpgid,
+                'k' => Key::Time,
+                'm' => Key::MinorFaults,
+                'M' => Key::MajorFaults,
+                'o' => Key::Sid,
+                'p' => Key::Pid,
+                'P' => Key::Ppid,
+                'r' | 'R' => Key::Rss,
+                // Times of ended children and shared pages, which `ps` takes
+                // and does not sort by.
+                'j' | 'J' | 'n' | 'N' | 'S' => Key::Unused,
+                's' => Key::Sz,
+                't' => Key::Tty,
+                'T' => Key::Start,
+                'U' => Key::Uid,
+                'u' => Key::User,
+                'v' => Key::Vsz,
+                'y' => Key::Priority,
+                _ => return None,
+            };
+            Some(Order {
+                key,
+                descending: false,
+            })
+        })
+        .collect();
+    orders.filter(|orders| !orders.is_empty())
 }
 
 /// Reads `--sort`'s list, such as `-%mem,+pid`.
@@ -976,7 +1267,7 @@ pub fn sort(processes: &mut [Process], orders: &[Order], tree: bool, context: &C
                             width: usize::MAX,
                             right: false,
                         };
-                        value(&column, a, context).cmp(&value(&column, b, context))
+                        locale::compare(&value(&column, a, context), &value(&column, b, context))
                     }
                 };
                 if order.descending {

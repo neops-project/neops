@@ -44,6 +44,7 @@ and all column names.
 | `--headers`             | the header on every page                      |
 | `w`, `ww`, `--width N`  | how long lines may be                         |
 | `--sort`, `k LIST`      | sort by columns; `cpu`, `mem`: biggest first  |
+| `O[-]KEYS`              | sort by one-letter keys, as in `ps aux O-r`   |
 | `--tree`, `--forest`, `f` | show the process tree                       |
 | `-H`                    | tree by indenting only                        |
 | `--live`                | full-screen view, refreshes every second      |
@@ -436,5 +437,5 @@ then `TIME`, then the small bars. These are neops's own columns; for those of
 
 ## Not yet done
 
-A few corners of `ps` are still missing, such as sorting with `O` and some rare
-columns; see the [roadmap](ROADMAP.md).
+A few corners of `ps` are still missing, such as the rarer `PS_PERSONALITY`
+manners; see the [roadmap](ROADMAP.md).

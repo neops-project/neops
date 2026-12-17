@@ -3,6 +3,7 @@
 
 use crate::columns::{self, locale, of, value, Column, Context, Key, Of};
 use crate::display;
+use crate::extra;
 use crate::process::Process;
 use crate::ui::*;
 
@@ -119,7 +120,11 @@ fn pad(text: &str, width: usize, right: bool) -> String {
 
 /// Columns of text, which are cut when they do not fit.
 fn is_text(column: &Column) -> bool {
-    matches!(column.key, Key::Comm | Key::Args | Key::Cgroup | Key::Wchan)
+    match column.key {
+        Key::Comm | Key::Args | Key::Cgroup | Key::Wchan => true,
+        Key::Extra(extra) => extra::is_text(extra),
+        _ => false,
+    }
 }
 
 /// The first `room` places of a text.
@@ -136,10 +141,11 @@ fn first(text: &str, room: usize) -> String {
 
 /// Values are cut to their column, except where a line may run on.
 fn cut(column: &Column, text: String, last: bool) -> String {
-    let name = matches!(
-        column.key,
-        Key::User | Key::Ruser | Key::Group | Key::Rgroup
-    );
+    let name = match column.key {
+        Key::User | Key::Ruser | Key::Group | Key::Rgroup => true,
+        Key::Extra(extra) => extra::is_name(extra),
+        _ => false,
+    };
     if last || locale::cells(&text) <= column.width {
         text
     } else if is_text(column) {

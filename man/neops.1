@@ -201,7 +201,13 @@ as in
 The columns of your choice, in your order; see
 .BR COLUMNS .
 .B name=HEADER
-renames a column. An empty header, as in
+renames a column, and
+.B name:N
+makes it
+.I N
+characters wide, as in
+.BR comm:20=NAME .
+An empty header, as in
 .BR "\-o pid=" ,
 leaves it blank, and when all are empty there is no header line.
 .PP
@@ -366,6 +372,21 @@ The words
 and
 .B mem
 put the biggest first. Without this, processes are in the order of their numbers.
+.TP
+.BI O [\-] KEYS
+BSD style, one letter for each key, as in
+.BR O\-r :
+.BR p " PID, " P " parent, " g " group, " G " terminal group, " o " session, " u " user name, " U " user number, " c " command, " C " processor use, " k " processor time, " T " start, " r " or " R " resident memory, " v " virtual size, " s " size in pages, " m " and " M " page faults, " f " flags, " t " terminal, " y " priority."
+A
+.B \-
+turns the first key around. Words are compared by the rules of the language.
+.BR j ", " J ", " n ", " N " and " S
+are taken and do not sort. When
+.B O
+is followed by the name of a column, such as
+.BR "O rss" ,
+it adds that column instead.
+.PP
 The task manager sorts by one of
 .BR pid ", " cpu " and " mem ,
 by CPU usage unless told otherwise.
@@ -514,6 +535,47 @@ Where the stack begins, and where stack and program are now.
 .TP
 .B tmout alarm
 Always a dash; Linux has nothing to put there.
+.TP
+.B exe fname
+The program file, and the first eight bytes of its name.
+.TP
+.B suid svuid fuid fsuid luid ouid
+The saved user, the one files are accessed as, who logged in, and who owns the session.
+.B suser svuser fuser
+and
+.B fsuser
+give names.
+.TP
+.B sgid svgid fgid fsgid supgid
+The same for the group, and the other groups.
+.BR "sgroup svgroup fgroup fsgroup supgrp" " give names."
+.TP
+.B lsession seat machine slice uunit
+The login session and its seat, the virtual machine, and the slice and user unit of systemd.
+.TP
+.B lxc zone cgname
+The container, the security label and the control group.
+.TP
+.B cgroupns ipcns mntns netns pidns timens userns utsns
+The namespaces, by number.
+.TP
+.B pss uss size m_size dsiz m_drs tsiz trss m_trs sgi_rss
+Memory counted in other ways: with shared pages divided, without them, what could be swapped, and the parts of the program.
+.TP
+.B rbytes wbytes wcbytes rchars wchars rops wops
+Bytes read and written on the drive, bytes passed through calls, and the number of calls.
+.TP
+.B ag_id ag_nice oom oomadj numa lim
+The scheduler's group and its niceness, how likely the process is to be ended when memory runs out, the memory node and the limit on resident memory.
+.TP
+.B cp cuu cuc cputimes times atime
+Processor use in tenths of a percent and with three decimals, the last also with ended children; processor time in seconds and as a clock.
+.TP
+.B lastcpu cpuid sgi_p util intpri pri_foo pri_bar pri_baz pri_api
+Other names and counts for processor and priority.
+.TP
+.B tgid tsig start_stack wname uid_hack longtname tty4 tty8 pagein
+Other names and forms of what is above.
 .
 .SH OUTPUT
 .SS Into a pipe or a file
@@ -992,13 +1054,11 @@ neops \-\-serve \-\-anonymous
 .SH LIMITATIONS
 Linux only. Of
 .BR ps (1),
-sorting with
-.BR O ,
 the other manners of
 .B PS_PERSONALITY
-and some rare columns of
-.B "ps L"
-are still missing;
+and the columns that test
+.B ps
+itself are still missing;
 .I docs/ROADMAP.md
 lists them. User and group names come from
 .I /etc/passwd
@@ -1007,14 +1067,23 @@ and
 only. UDP traffic and Unix sockets are not counted by the live web. Flame
 graphs of scripts show the interpreter, not the functions of the script.
 .PP
-In two cases
+In a few cases
 .B neops
 differs on purpose. Some versions of
 .B ps
 give signals the wrong names with
 .BR \-\-signames ;
 .B neops
-names those that are set. And with
+names those that are set. Where it may not look into the namespaces of a process,
+some versions show an unrelated number;
+.B neops
+shows a dash. Some versions take the sort keys
+.BR k ", " R " and " v
+of
+.B O
+without sorting by them;
+.B neops
+sorts. And with
 .B \-\-sort
 and
 .BR \-L ", " \-T " or " m ,

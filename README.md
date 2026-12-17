@@ -212,6 +212,7 @@ neops auxww                     # command lines in full
 | `--no-headers`, `h`, `--headers` | without or with repeated headers |
 | `w`, `ww`, `--width N` | how long lines may be |
 | `--sort`, `k LIST` | sort by any columns, `-` turns one around |
+| `O[-]KEYS` | sort by one-letter keys, as in `ps aux O-r` |
 | `--tree`, `--forest`, `f`, `-H` | process tree |
 | `--live` | task manager |
 | `--web` | task manager, starting in the live web |
@@ -244,8 +245,8 @@ with no build step. A test makes sure the man page lists every option.
 
 ## Limitations
 
-A young project. A few corners of `ps` are still missing, such as sorting with
-`O` and some rare columns; see the [roadmap](docs/ROADMAP.md). UDP traffic and Unix sockets are not counted. Flame
+A young project. A few corners of `ps` are still missing, such as the rarer
+`PS_PERSONALITY` manners; see the [roadmap](docs/ROADMAP.md). UDP traffic and Unix sockets are not counted. Flame
 graphs of scripts show the interpreter. Linux only.
 
 ## Third-party code

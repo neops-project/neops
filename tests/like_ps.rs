@@ -103,7 +103,7 @@ fn prints_what_ps_prints() {
     }
     let family = Family::start();
     let p = family.pids.as_str();
-    let formats: [&[&str]; 106] = [
+    let formats: [&[&str]; 125] = [
         &["-p", p],
         &["-f", "-p", p],
         &["u", "-p", p],
@@ -230,6 +230,25 @@ fn prints_what_ps_prints() {
         &["-q", p],
         &["q", p],
         &["-q", p, "-f"],
+        &["-o", "suid,svuid,suser,svuser,fuid,fsuid,fuser,fsuser,pid", "-p", p],
+        &["-o", "sgid,svgid,sgroup,svgroup,fgid,fsgid,fgroup,fsgroup,pid", "-p", p],
+        &["-o", "exe,fname,supgid,supgrp,pid", "-p", p],
+        &["-o", "luid,lsession,seat,machine,ouid,slice,uunit,lxc,zone,pid", "-p", p],
+        &["-o", "lim,oom,oomadj,pss,uss,size,dsiz,m_drs,m_size,pid", "-p", p],
+        &["-o", "rbytes,rchars,rops,wbytes,wchars,wops,wcbytes,pid", "-p", p],
+        &["-o", "cgroupns,ipcns,mntns,netns,pidns,timens,userns,utsns,pid", "-p", p],
+        &["-o", "numa,sgi_p,longtname,tty4,tty8,cp,cuu,cuc,cputimes,times,pid", "-p", p],
+        &["-o", "pri_foo,pri_bar,pri_baz,pri_api,intpri,tgid,lastcpu,cpuid,util,pid", "-p", p],
+        &["-o", "ag_id,ag_nice,atime,cgname,tsig,start_stack,wname,uid_hack,trss,tsiz,m_trs,sgi_rss,pagein,pid", "-p", p],
+        &["-o", "supgrp:10,exe:8,uunit:6,pid", "-p", p],
+        &["-o", "comm:3=ABCDEFGHIJ,user:3,pid:2,args:5,%cpu:1,ppid", "-p", p],
+        &["O-p", "-o", "pid", "-p", p],
+        &["Orp", "-o", "pid,rss", "-p", p],
+        &["O-r", "-o", "pid,rss", "-p", p],
+        &["Ou", "-o", "pid,user", "-p", p],
+        &["Oc", "-o", "pid,args", "-p", p],
+        &["O-t", "-o", "pid,tty", "-p", p],
+        &["Of", "-o", "pid,f", "-p", p],
     ];
     let mut differences: Vec<String> = formats.iter().filter_map(|a| same(a).err()).collect();
 
@@ -483,14 +502,15 @@ fn counts_thread_time_as_ps_does() {
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
 
-/// The PIDs listed, without the one of the program that listed them.
-fn pids(listing: &str, name: &str) -> BTreeSet<u32> {
+/// The PIDs listed, without those of `ps` and `neops` themselves, also of
+/// others that happen to run.
+fn pids(listing: &str) -> BTreeSet<u32> {
     listing
         .lines()
         .filter_map(|line| {
             let (pid, rest) = line.trim().split_once(' ')?;
-            let listed_itself = rest.trim() == name;
-            (!listed_itself).then(|| pid.parse().ok())?
+            let lister = matches!(rest.trim(), "ps" | "neops");
+            (!lister).then(|| pid.parse().ok())?
         })
         .collect()
 }
@@ -558,8 +578,8 @@ fn selects_what_ps_selects() {
             let before = strip(ps(&args).0);
             let found = strip(neops(&args).0);
             let after = strip(ps(&args).0);
-            let (before, after) = (pids(&before, "ps"), pids(&after, "ps"));
-            let found = pids(&found, "neops");
+            let (before, after) = (pids(&before), pids(&after));
+            let found = pids(&found);
             let missing: Vec<u32> = before
                 .intersection(&after)
                 .filter(|p| !found.contains(p))

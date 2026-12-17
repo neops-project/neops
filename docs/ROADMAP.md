@@ -18,7 +18,7 @@ All four phases, from what people type every day to the rare options, are done.
 | `-p`, `--pid`, bare numbers | same | |
 | `-u`, `U`, `--user` | same | names from `/etc/passwd` only |
 | `-f`, `u` | same | |
-| `-o`, `o`, `--format` | same | the columns in groups 1 to 3 below |
+| `-o`, `o`, `--format` | same, also `name:width` | all of `ps L` but its own test columns |
 | `--sort`, `k` | same, also the words `cpu` and `mem` | |
 | `--forest`, `f`, `-H` | same, also `--tree` | |
 | exit status 1 when nothing matches | same | 2 for wrong usage, where `ps` has 1 |
@@ -34,7 +34,8 @@ All four phases, from what people type every day to the rare options, are done.
 | `r`, `-a`, `-d`, `-N`, `--deselect` | same | |
 | `e` | same | |
 | `-M`, `Z`, `-Z`, `--context` | same | |
-| `-F`, `v`, `-O`, `O` | same | `O` only for columns, not for sorting |
+| `-F`, `v`, `-O`, `O` | same | |
+| `O` to sort, such as `O-r` | same | neops also sorts by `k`, `R` and `v`, which `ps` passes over |
 | `L` | same idea | lists the names neops knows |
 | `-V`, `--version`, `--help` topics | same spellings | neops's own text |
 | `-aux`, `-f -o …` read again as BSD | same | |
@@ -51,20 +52,19 @@ In a pipe the output matches `ps`; on a terminal neops adds a frame and bars.
 
 ## Still open
 
-- Sorting with the BSD `O` (`ps O +rss`); `--sort` and `k` do the same.
 - The other manners of `PS_PERSONALITY`, such as `digital` and `sunos4`.
-- The rest of `ps L`, group 4 below.
+- The columns `_left`, `_right` and `_unlimited`, which test `ps` itself.
 
 ## Columns for `-o`
 
-Groups 1 to 3 are done; each is also a sort key.
+All four groups are done; each column is also a sort key.
 
 1. `pid`, `ppid`, `user`, `uid`, `comm`, `args`/`cmd`, `%cpu`, `%mem`, `rss`,
    `vsz`, `stat`, `tty`, `time`
 2. `etime`, `etimes`, `start`, `stime`, `lstart`, `ni`, `pri`, `nlwp`, `group`,
    `gid`, `ruser`, `euser`
 3. `lwp`/`tid`, `psr`, `wchan`, `pgid`, `sid`, `state`, `unit`, `cgroup`
-4. the rest of `ps L`
+4. the rest of `ps L`, such as ids, namespaces, memory and drive counts
 
 ## Done means
 

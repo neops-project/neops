@@ -7,6 +7,7 @@ mod columns;
 mod dashboard;
 mod detail;
 mod display;
+mod extra;
 mod files;
 mod live;
 mod memory;
@@ -64,11 +65,12 @@ Which columns:
   u                    BSD style: user, processor, memory, state (ps aux)
   -l                   long: flags, state, priority, size and what it waits
                        for; -ly shows resident memory; l is the BSD form
-  -o, --format <LIST>  columns of your choice, such as pid,%mem,comm=NAME
+  -o, --format <LIST>  columns of your choice, such as pid,%mem,comm:20=NAME
   j, -j                jobs: with process group and session
   -F                   like -f, with size, memory and processor
   v                    virtual memory
   -O <LIST>, O <LIST>  usual columns with yours after the PID
+  O[-]<KEYS>           sort by one-letter keys, as in O-r (memory)
   c                    commands by name, without arguments
   e                    show the environment behind each command
   Z, -Z, -M, --context the security label
