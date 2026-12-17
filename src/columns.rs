@@ -551,26 +551,49 @@ impl Format {
 
 /// Time of day, from the C library, which knows the time zone.
 mod clock {
+    use std::ffi::c_void;
+
     #[repr(C, align(8))]
     pub struct Tm([u8; 128]);
 
     extern "C" {
         fn localtime_r(time: *const i64, out: *mut Tm) -> *mut Tm;
         fn strftime(out: *mut u8, max: usize, format: *const u8, tm: *const Tm) -> usize;
+        fn strftime_l(
+            out: *mut u8,
+            max: usize,
+            format: *const u8,
+            tm: *const Tm,
+            locale: *mut c_void,
+        ) -> usize;
     }
 
-    /// `format` must end with a zero byte.
+    /// With English names. `format` must end with a zero byte.
     pub fn format(seconds: i64, format: &str) -> String {
+        write(seconds, format, None)
+    }
+
+    /// With the names of the user's language.
+    pub fn translated(seconds: i64, format: &str) -> String {
+        write(seconds, format, super::locale::time())
+    }
+
+    fn write(seconds: i64, format: &str, locale: Option<*mut c_void>) -> String {
         assert!(format.ends_with('\0'));
         let mut tm = Tm([0; 128]);
         let mut text = [0; 256];
         // SAFETY: `Tm` is larger than the C library's `struct tm`, and
-        // `strftime` writes no more than the length it is given.
+        // `strftime` writes no more than the length it is given. The locale
+        // is a valid one.
         let written = unsafe {
             if localtime_r(&seconds, &mut tm).is_null() {
                 return "?".to_string();
             }
-            strftime(text.as_mut_ptr(), text.len(), format.as_ptr(), &tm)
+            let (out, max, format) = (text.as_mut_ptr(), text.len(), format.as_ptr());
+            match locale {
+                Some(locale) => strftime_l(out, max, format, &tm, locale),
+                None => strftime(out, max, format, &tm),
+            }
         };
         String::from_utf8_lossy(&text[..written]).into_owned()
     }
@@ -772,7 +795,7 @@ fn terminal(number: u32) -> String {
 /// What the C library knows about the user's terminal, which `ps` goes by.
 pub mod locale {
     use std::cmp::Ordering;
-    use std::ffi::{c_char, c_int, CStr, CString};
+    use std::ffi::{c_char, c_int, c_void, CStr, CString};
     use std::sync::OnceLock;
 
     extern "C" {
@@ -780,11 +803,16 @@ pub mod locale {
         fn nl_langinfo(item: c_int) -> *const c_char;
         fn wcwidth(c: c_int) -> c_int;
         fn strcoll(first: *const c_char, second: *const c_char) -> c_int;
+        fn newlocale(mask: c_int, locale: *const c_char, base: *mut c_void) -> *mut c_void;
+        fn nl_langinfo_l(item: c_int, locale: *mut c_void) -> *const c_char;
     }
 
     const LC_CTYPE: c_int = 0;
     const LC_COLLATE: c_int = 3;
     const CODESET: c_int = 14;
+    const LC_NUMERIC_MASK: c_int = 1 << 1;
+    const LC_TIME_MASK: c_int = 1 << 2;
+    const RADIXCHAR: c_int = 1 << 16;
 
     /// Whether text may go beyond ASCII.
     pub fn utf8() -> bool {
@@ -811,6 +839,36 @@ pub mod locale {
         // SAFETY: both strings end in a NUL and outlive the call.
         let found = unsafe { strcoll(a.as_ptr(), b.as_ptr()) };
         found.cmp(&0)
+    }
+
+    /// The user's rules of one kind, kept apart so that only what `ps` also
+    /// translates goes by them. Null if the system does not have them.
+    fn own(mask: c_int) -> *mut c_void {
+        // SAFETY: gets a valid string and no locale to build on.
+        unsafe { newlocale(mask, c"".as_ptr(), std::ptr::null_mut()) }
+    }
+
+    /// How the user writes dates.
+    pub fn time() -> Option<*mut c_void> {
+        // A pointer cannot be shared as such; it is never changed or freed.
+        static TIME: OnceLock<usize> = OnceLock::new();
+        let time = *TIME.get_or_init(|| own(LC_TIME_MASK) as usize);
+        (time != 0).then_some(time as *mut c_void)
+    }
+
+    /// What the user writes before the decimals of a number.
+    pub fn decimal_mark() -> &'static str {
+        static MARK: OnceLock<String> = OnceLock::new();
+        MARK.get_or_init(|| {
+            let numbers = own(LC_NUMERIC_MASK);
+            if numbers.is_null() {
+                return ".".to_string();
+            }
+            // SAFETY: the locale is a valid one, and the answer is copied from
+            // while it exists.
+            let mark = unsafe { CStr::from_ptr(nl_langinfo_l(RADIXCHAR, numbers)) };
+            mark.to_string_lossy().into_owned()
+        })
     }
 
     /// The places a character takes on a terminal: none, one or two.
@@ -916,7 +974,8 @@ fn fine(ticks: u64, age: u64) -> String {
         0 => 0.0,
         age => ticks as f64 * 100.0 / age as f64,
     };
-    format!("{:.3}", percent.min(99.999))
+    let text = format!("{:.3}", percent.min(99.999));
+    text.replace('.', locale::decimal_mark())
 }
 
 /// The short names `ps` has for the scheduling policies.
@@ -964,6 +1023,8 @@ fn signal_names(mask: u64) -> String {
 /// What `column` shows for `p`.
 pub fn value(column: &Column, p: &Process, context: &Context) -> String {
     let started = |format: &str| clock::format(context.started(p), format);
+    // `ps` translates some of its dates and not others.
+    let translated = |format: &str| clock::translated(context.started(p), format);
     match column.key {
         Key::Pid => p.pid.to_string(),
         Key::Ppid => p.ppid.to_string(),
@@ -1055,9 +1116,10 @@ pub fn value(column: &Column, p: &Process, context: &Context) -> String {
             }
         }
         Key::Etimes => context.age(p).to_string(),
+        // These two are as `ps` cuts them out of `ctime`, blanks included.
         Key::Start => {
             if context.now - context.started(p) > 86400 {
-                started("  %b %d\0")
+                started("  %b %e\0")
             } else {
                 started("%H:%M:%S\0")
             }
@@ -1068,22 +1130,22 @@ pub fn value(column: &Column, p: &Process, context: &Context) -> String {
             if then.get(..4) != now.get(..4) {
                 started("%Y\0")
             } else if then != now {
-                started("%b%d\0")
+                translated("%b%d\0")
             } else {
                 started("%H:%M\0")
             }
         }
         Key::BsdStart => {
             if context.now - context.started(p) > 86400 {
-                started("%b %d\0")
+                started("%b %e\0")
             } else {
-                started("%H:%M\0")
+                started(" %H:%M\0")
             }
         }
         Key::Lstart if context.date_format.is_some() => {
-            started(context.date_format.as_deref().unwrap_or_default())
+            translated(context.date_format.as_deref().unwrap_or_default())
         }
-        Key::Lstart => started("%a %b %e %H:%M:%S %Y\0"),
+        Key::Lstart => translated("%a %b %e %H:%M:%S %Y\0"),
         // The other scheduling policies have no niceness.
         Key::Nice => match p.policy {
             0 | 3 => p.nice.to_string(),

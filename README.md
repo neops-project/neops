@@ -255,7 +255,6 @@ A young project, for Linux only.
 
 - A few corners of `ps` are still missing, such as the rarer `PS_PERSONALITY`
   manners; see the [roadmap](docs/ROADMAP.md).
-- Dates are in English in every language, where `ps` translates them.
 - The live web does not count UDP traffic or Unix sockets.
 - Flame graphs of scripts show the interpreter.
 

@@ -320,6 +320,45 @@ fn follows_the_settings_of_ps() {
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
 
+/// Dates and decimals in other languages. Where the system does not have one,
+/// both fall back to English and the comparison says nothing about it.
+#[test]
+fn writes_dates_as_ps_does_in_other_languages() {
+    if !has_procps() {
+        eprintln!("skipped: no ps from procps to compare with");
+        return;
+    }
+    let family = Family::start();
+    let p = family.pids.as_str();
+    let columns = "lstart,start,stime,start_time,bsdstart,cuu,cuc,%cpu,pid";
+    let cases: [&[&str]; 4] = [
+        &["-o", columns, "-p", p],
+        &["-f", "-p", p],
+        &["u", "-p", p],
+        &["-o", "lstart,pid", "-D", "%c %B %p", "-p", p],
+    ];
+    let mut differences = Vec::new();
+    for language in ["de_DE.UTF-8", "fr_FR.UTF-8", "ja_JP.UTF-8"] {
+        for args in cases {
+            let with = |program: &str| {
+                let output = Command::new(program)
+                    .args(args)
+                    .env("LC_ALL", language)
+                    .output()
+                    .expect("run");
+                String::from_utf8_lossy(&output.stdout).into_owned()
+            };
+            let (expected, found) = (with("ps"), with(env!("CARGO_BIN_EXE_neops")));
+            if expected != found {
+                differences.push(format!(
+                    "{language} {args:?}\n--- ps\n{expected}--- neops\n{found}"
+                ));
+            }
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
 /// Idle and batch processes, which show their priorities differently.
 #[test]
 fn shows_other_scheduling_as_ps_does() {

@@ -957,8 +957,16 @@ counts only where
 .B PS_PERSONALITY
 is not set.
 .TP
-.BR LANG ", " LC_ALL ", " LC_CTYPE ", " LC_COLLATE
-Whether text beyond ASCII is shown, and the order in which words are sorted.
+.BR LANG ", " LC_ALL ", " LC_CTYPE ", " LC_COLLATE ", " LC_TIME ", " LC_NUMERIC
+Whether text beyond ASCII is shown, the order in which words are sorted, the
+language of the dates in
+.BR lstart ", " stime " and " start_time ,
+and the decimal mark of
+.BR cuu " and " cuc .
+As with
+.BR ps ,
+.BR start " and " bsdstart
+stay in English.
 .TP
 .B I_WANT_A_BROKEN_PS
 Like
@@ -1079,13 +1087,7 @@ and the columns that test
 .B ps
 itself are still missing;
 .I docs/ROADMAP.md
-in the source lists them. Dates are written in English and numbers with a point
-in every language, while
-.B ps
-translates the dates of columns such as
-.BR lstart " and " start ,
-and may write a comma in
-.BR cuu " and " cuc .
+in the source lists them.
 User and group names come from
 .I /etc/passwd
 and

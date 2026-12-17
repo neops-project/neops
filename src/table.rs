@@ -162,13 +162,28 @@ fn cut(column: &Column, text: String, last: bool) -> String {
     }
 }
 
+/// The places `ps` believes a value takes. It counts the bytes of the dates it
+/// translates, so that one in another script moves the columns after it.
+fn measured(column: &Column, text: &str) -> usize {
+    match column.key {
+        Key::Lstart | Key::StartTime => text.len(),
+        _ => locale::cells(text),
+    }
+}
+
 /// Puts the cells of a line in their places. As `ps` does, a value that is too
-/// long takes its room from the padding of the columns after it.
-fn join(columns: &[Column], texts: &[String], width: Option<usize>) -> String {
+/// long takes its room from the padding of the columns after it. `taken` says
+/// how long a text is.
+fn join(
+    columns: &[Column],
+    texts: &[String],
+    width: Option<usize>,
+    measure: fn(&Column, &str) -> usize,
+) -> String {
     let mut line = String::new();
     let (mut length, mut place) = (0, 0);
     for (i, (column, text)) in columns.iter().zip(texts).enumerate() {
-        let taken = locale::cells(text);
+        let taken = measure(column, text);
         // Where the text should begin: a right-aligned one ends where its column
         // does, but one that is too wide does not begin before the column.
         let start = match column.right {
@@ -203,7 +218,7 @@ fn header_line(columns: &[Column]) -> Option<String> {
         return None;
     }
     let headers: Vec<String> = columns.iter().map(|c| c.header.clone()).collect();
-    Some(join(columns, &headers, None))
+    Some(join(columns, &headers, None, |_, text| locale::cells(text)))
 }
 
 /// The cells of a row, with the tree in front of the command.
@@ -241,7 +256,10 @@ fn headed<L: Clone>(header: Option<L>, lines: Vec<L>, every: Option<usize>) -> V
 pub fn plain(columns: &[Column], rows: &[Row], context: &Context, page: &Page) -> Vec<String> {
     let lines = rows
         .iter()
-        .map(|row| join(columns, &texts(columns, row, context), page.width))
+        .map(|row| {
+            let texts = texts(columns, row, context);
+            join(columns, &texts, page.width, measured)
+        })
         .collect();
     let header = header_line(columns).filter(|_| page.header);
     headed(header, lines, page.every)
