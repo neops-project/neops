@@ -19,6 +19,14 @@ Rust · Linux · no external crates · changes nothing unless you ask it to
 the whole system as it moves, and teaches how an operating system works, with
 your own computer as the example.
 
+<p align="center">
+<img src="docs/images/tour.gif" width="100%"
+     alt="A tour of neops: the process list, the task manager, memory map, system map and live web in a terminal, then the 3D city, the inspector and the tutorial in a browser">
+</p>
+
+<p align="center"><sub>Recorded on a demo machine with made-up programs; the city runs with
+<a href="#anonymous-mode"><code>--anonymous</code></a>.</sub></p>
+
 ```
       /proc        /sys       fanotify      tracing        perf
         │            │            │            │             │
@@ -43,6 +51,32 @@ your own computer as the example.
 | 🏙️ **3D city** | the machine in a browser: every program a building, traffic moving between them, and the last minutes to replay |
 | 🔬 **Inspector** | one process up close: threads, memory map, relations, permissions and flame graphs |
 | 🎓 **Tutorial** | 17 chapters on operating systems, with simulators and tasks that notice when you have done them |
+
+## A look around
+
+### In the terminal
+
+| `neops --all --tree` | `neops --live` |
+|:---:|:---:|
+| ![The process list sorted by processor use, then the process tree](docs/images/list.png) | ![The task manager with processor, memory and pressure diagrams above the process table](docs/images/live.png) |
+| the list and the tree | the task manager |
+| ![A treemap of the memory each program uses](docs/images/memory-map.png) | ![The system map: programs, scheduler, memory, files and network, with findings](docs/images/system.png) |
+| memory map | system map |
+
+![The live web: programs around the processor, files on the left, other computers on the right](docs/images/web.png)
+
+The live web (`neops --web`): files on the left, other computers on the right.
+
+### In the browser
+
+![The 3D city: programs as buildings in districts, with traffic to files and other computers](docs/images/city.png)
+
+The city (`neops --serve`).
+
+| Inspector | Tutorial |
+|:---:|:---:|
+| ![The relations of a web server: the database, browser and cache it exchanges data with](docs/images/relations.png) | ![The tutorial beside the city](docs/images/tutorial.png) |
+| who a process exchanges data with | learning beside the running machine |
 
 ## Quick start
 

@@ -231,7 +231,8 @@ impl Anonymizer {
             _ => 0,
         };
         let mut shown: Vec<String> = parts[..kept].iter().map(|p| self.plain(p)).collect();
-        if parts[0] == "home" && shown[1] == parts[1] {
+        // An account that is called "user" already looks like a made-up one.
+        if parts[0] == "home" && shown[1] == parts[1] && parts[1] != "user" {
             shown[1] = self.alias("user", parts[1]);
         }
         if parts.len() > kept {
@@ -426,6 +427,7 @@ mod tests {
             "/home/user/hidden-1.pdf"
         );
         assert_eq!(a.text("/home/jdoe"), "/home/user");
+        assert_eq!(a.text("/home/user"), "/home/user");
         assert_eq!(a.text("/home/stranger/x"), "/home/user-1/hidden-2");
         assert_eq!(a.text("/tmp/acme-merger/plan.secretword"), "/tmp/hidden-3");
         assert_eq!(a.text("socket /run/user/1000/bus"), "socket /run/hidden-4");
