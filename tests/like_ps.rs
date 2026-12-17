@@ -1,6 +1,7 @@
 //! Runs `ps` and neops side by side: into a pipe they should print the same.
 
 use std::collections::BTreeSet;
+use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::Duration;
@@ -102,7 +103,7 @@ fn prints_what_ps_prints() {
     }
     let family = Family::start();
     let p = family.pids.as_str();
-    let formats: [&[&str]; 23] = [
+    let formats: [&[&str]; 41] = [
         &["-p", p],
         &["-f", "-p", p],
         &["u", "-p", p],
@@ -146,6 +147,24 @@ fn prints_what_ps_prints() {
         &["-o", "pid,ni,comm", "--sort=-ni,pid", "-p", p],
         &["f", "-p", p],
         &["--forest", "-p", p],
+        &["-l", "-p", p],
+        &["-ly", "-p", p],
+        &["l", "-p", p],
+        &["-fl", "-p", p],
+        &["-f", "a", "-p", p],
+        &["c", "-p", p],
+        &["uc", "-p", p],
+        &["--no-headers", "-f", "-p", p],
+        &["h", "-p", p],
+        &["--headers", "-p", p],
+        &["-o", "pid,user", "-p", p],
+        &["-o", "pid,ruser=", "-p", p],
+        &["-o", "comm,pid=", "-p", p],
+        &["-o", "f,flags,sz,addr,opri,priority,pid", "-p", p],
+        &["u", "--width", "90", "-p", p],
+        &["-f", "--width", "14", "-p", p],
+        &["--cols=40", "-o", "pid,args", "-p", p],
+        &["-f", "-w", "-p", p],
     ];
     let mut differences: Vec<String> = formats.iter().filter_map(|a| same(a).err()).collect();
 
@@ -160,8 +179,12 @@ fn prints_what_ps_prints() {
     }
 
     let first = p.split(',').next().unwrap_or_default();
+    let shell = p.split(',').next().unwrap_or_default();
     for args in [
-        &["-p", "999999999"][..],
+        &["--ppid", shell, "-o", "pid,comm"][..],
+        &["--ppid=999999", "-o", "pid"],
+        &["-C", "nosuchprogram"],
+        &["-p", "999999999"],
         &["-p", "999999"],
         &[first],
         &["--pid", first],
@@ -216,6 +239,107 @@ fn prints_odd_characters_as_ps_does() {
         let _ = shell.kill();
         let _ = shell.wait();
     }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+/// A program with two threads besides its own, each with a name.
+const THREADS: &str = "
+import ctypes, threading, time
+def work(name):
+    ctypes.CDLL(None).prctl(15, name, 0, 0, 0)
+    time.sleep(60)
+for name in (b'alpha', b'beta'):
+    threading.Thread(target=work, args=(name,), daemon=True).start()
+time.sleep(60)
+";
+
+#[test]
+fn lists_threads_as_ps_does() {
+    if !has_procps() {
+        eprintln!("skipped: no ps from procps to compare with");
+        return;
+    }
+    // A shell cannot start threads.
+    let Ok(mut program) = Command::new("python3").args(["-I", "-c", THREADS]).spawn() else {
+        eprintln!("skipped: no python3 to start threads with");
+        return;
+    };
+    sleep(Duration::from_millis(2500));
+    let pid = program.id().to_string();
+    let formats = [
+        "-L",
+        "-T",
+        "-Lf",
+        "-Tf",
+        "H",
+        "-m",
+        "-fm",
+        "um",
+        "-L u",
+        "-T l",
+        "-lL",
+        "-lm",
+        "-fLm",
+        "-L -o pid,tid,nlwp,comm,stat,pcpu,time",
+        "-mo pid,lwp,nlwp,comm,args,stat,user,ppid,rss,ni,pri,wchan,psr,tty,cgroup,unit",
+    ];
+    let differences: Vec<String> = formats
+        .iter()
+        .filter_map(|format| {
+            let mut args: Vec<&str> = format.split(' ').collect();
+            args.extend(["-p", &pid]);
+            same(&args).err()
+        })
+        .collect();
+    let _ = program.kill();
+    let _ = program.wait();
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+/// A program whose second thread has used a second of processor time.
+const BUSY: &str = "
+import threading, time
+def work():
+    while time.thread_time() < 1.2:
+        pass
+    print(flush=True)
+    time.sleep(60)
+threading.Thread(target=work, daemon=True).start()
+time.sleep(60)
+";
+
+#[test]
+fn counts_thread_time_as_ps_does() {
+    if !has_procps() {
+        eprintln!("skipped: no ps from procps to compare with");
+        return;
+    }
+    let busy = Command::new("python3")
+        .args(["-I", "-c", BUSY])
+        .stdout(Stdio::piped())
+        .spawn();
+    let Ok(mut program) = busy else {
+        eprintln!("skipped: no python3 to start threads with");
+        return;
+    };
+    // It says when the work is done. Soon after its start a process shows how
+    // exactly its share of the processor is worked out.
+    let mut done = [0];
+    let _ = program.stdout.as_mut().map(|out| out.read_exact(&mut done));
+    let pid = program.id().to_string();
+    let mut differences: Vec<String> = ["-L", "-m"]
+        .iter()
+        .filter_map(|threads| same(&[threads, "-o", "pid,lwp,time,bsdtime", "-p", &pid]).err())
+        .collect();
+    // Falling too fast to be the same twice: close is enough.
+    let share = |listing: (String, i32)| listing.0.trim().parse::<f64>().unwrap_or(-1.0);
+    let args = ["-o", "%cpu=", "-p", &pid];
+    let (before, found, after) = (share(ps(&args)), share(neops(&args)), share(ps(&args)));
+    if found > before + 0.5 || found < after - 0.5 {
+        differences.push(format!("%cpu: ps {before}, neops {found}, ps {after}"));
+    }
+    let _ = program.kill();
+    let _ = program.wait();
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
 

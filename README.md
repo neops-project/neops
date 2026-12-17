@@ -184,6 +184,8 @@ neops aux --sort=-%mem          # who uses the memory
 neops -ef --forest              # all processes, as a tree
 neops -p 1234 -o pid,comm=NAME  # columns of your choice
 neops -u root                   # one user's processes
+neops -C pipewire -L            # the threads of a program
+neops auxww                     # command lines in full
 ```
 
 | Option | Meaning |
@@ -191,10 +193,18 @@ neops -u root                   # one user's processes
 | `-e`, `-A`, `--all`, `ax` | all processes |
 | `-p`, `--pid LIST` | these processes; a bare number works too |
 | `-u`, `U`, `--user LIST` | the processes of these users |
+| `-C LIST` | the processes of these programs |
+| `--ppid LIST` | the children of these processes |
+| `-t`, `t`, `T`, `--tty` | by terminal |
 | `a`, `x` | BSD style: of all users; also without a terminal |
 | `-f` | full format |
 | `u` | user format, as in `aux` |
+| `-l`, `-ly`, `l` | long formats |
 | `-o`, `o`, `--format LIST` | columns of your choice |
+| `c` | program names instead of command lines |
+| `-L`, `-T`, `H`, `m` | threads |
+| `--no-headers`, `h`, `--headers` | without or with repeated headers |
+| `w`, `ww`, `--width N` | how long lines may be |
 | `--sort`, `k LIST` | sort by any columns, `-` turns one around |
 | `--tree`, `--forest`, `f`, `-H` | process tree |
 | `--live` | task manager |
@@ -228,8 +238,8 @@ with no build step. A test makes sure the man page lists every option.
 
 ## Limitations
 
-A young project. Part of `ps` is still missing, such as threads, selecting by
-program name or terminal and the long format; see the
+A young project. Part of `ps` is still missing, such as the job format,
+selecting by session or group and showing the environment; see the
 [roadmap](docs/ROADMAP.md). UDP traffic and Unix sockets are not counted. Flame
 graphs of scripts show the interpreter. Linux only.
 

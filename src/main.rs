@@ -27,9 +27,8 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 pub use args::Options;
-use columns::Format;
 use process::Process;
-use table::Tree;
+use table::{Headers, Page, Row, Shows, Threads, Tree, Width};
 
 const HELP: &str = "\
 neops - a modern ps
@@ -43,12 +42,29 @@ Which processes:
   -e, -A, --all        all processes
   -p, --pid <LIST>     these process IDs; a bare number works too
   -u, --user <LIST>    the processes of these users
+  -C <LIST>            the processes of these programs
+      --ppid <LIST>    the children of these processes
+  -t, --tty <LIST>     the processes on these terminals; T or t: on this one
   a  x                 BSD style: of all users; also without a terminal
 
 Which columns:
   -f                   full: user, parent, start, command
   u                    BSD style: user, processor, memory, state (ps aux)
+  -l                   long: flags, state, priority, size and what it waits
+                       for; -ly shows resident memory; l is the BSD form
   -o, --format <LIST>  columns of your choice, such as pid,%mem,comm=NAME
+  c                    commands by name, without arguments
+
+Threads:
+  -L, -T               one row for each thread, with its number (LWP, SPID)
+  H                    threads as if they were processes
+  -m, m                threads below their process
+
+Headers and width:
+      --no-headers, h  leave out the header line
+      --headers        repeat the header on every page
+  w, -w                wide lines (132); twice, ww: never cut
+      --width <N>      cut lines at N characters; also --cols, --columns
 
 Order and tree:
       --sort <LIST>    by columns, such as -%mem,pid; cpu and mem put the
@@ -108,12 +124,12 @@ fn sort(processes: &mut [Process], by: Sort) {
 }
 
 /// The processes as a tree, in the order and with the drawing of `ps`.
-fn rows(processes: &[Process], tree: Tree) -> Vec<table::Row<'_>> {
+fn rows(processes: &[Process], tree: Tree) -> Vec<Row<'_>> {
     if tree == Tree::None {
-        return processes.iter().map(|p| (String::new(), p)).collect();
+        return processes.iter().map(Row::new).collect();
     }
     // `ps` lists separate trees from the last to the first.
-    let mut trees: Vec<Vec<table::Row>> = Vec::new();
+    let mut trees: Vec<Vec<Row>> = Vec::new();
     // Under process 1, `--forest` draws no branch.
     let mut below_first = false;
     for (path, p) in tree::walk(processes) {
@@ -131,10 +147,87 @@ fn rows(processes: &[Process], tree: Tree) -> Vec<table::Row<'_>> {
             }
         };
         if let Some(rows) = trees.last_mut() {
-            rows.push((branch, p));
+            rows.push(Row {
+                branch,
+                ..Row::new(p)
+            });
         }
     }
     trees.into_iter().rev().flatten().collect()
+}
+
+/// The threads of each listed process. With `-L` and `H` they are sorted all
+/// together, so they come back as one group.
+fn read_threads(
+    processes: &[Process],
+    options: &Options,
+    context: &columns::Context,
+) -> Vec<Vec<Process>> {
+    if options.threads == Threads::None {
+        return Vec::new();
+    }
+    let uptime = process::uptime_seconds();
+    let of = |p: &Process| {
+        let threads = process::read_threads(p.pid, uptime);
+        // It may have ended since it was listed.
+        if threads.is_empty() {
+            vec![p.clone()]
+        } else {
+            threads
+        }
+    };
+    if options.threads == Threads::Under {
+        return processes.iter().map(of).collect();
+    }
+    let mut all: Vec<Process> = processes.iter().flat_map(of).collect();
+    // Without keys they are already in the order of the processes, and the
+    // threads of each by number.
+    if !options.order.is_empty() {
+        columns::sort(&mut all, &options.order, false, context);
+    }
+    vec![all]
+}
+
+/// Each process followed by its threads.
+fn under<'a>(processes: &'a [Process], threads: &'a [Vec<Process>]) -> Vec<Row<'a>> {
+    let groups = processes.iter().zip(threads);
+    groups
+        .flat_map(|(process, threads)| {
+            // `ps` puts the first thread's share of the processor on this line,
+            // not the sum of all of them.
+            let first = threads.iter().find(|t| t.tid == process.pid);
+            let head = Row {
+                shows: Shows::Process,
+                ..Row::new(first.unwrap_or(process))
+            };
+            let tail = threads.iter().map(|thread| Row {
+                shows: Shows::Thread,
+                ..Row::new(thread)
+            });
+            std::iter::once(head).chain(tail)
+        })
+        .collect()
+}
+
+/// How the table is laid out, on a terminal `screen` wide or into a pipe.
+fn page(options: &Options, screen: Option<usize>) -> Page {
+    let width = match (options.width, screen) {
+        (Width::Columns(columns), _) => Some(columns),
+        (Width::Screen, screen) => screen,
+        (Width::Wide, screen) => screen.map(|columns| columns.max(132)),
+        (Width::Unlimited, _) => None,
+    };
+    let rows = terminal_size()
+        .filter(|_| screen.is_some())
+        .map(|(_, rows)| rows);
+    Page {
+        header: options.headers != Headers::Never,
+        // Into a pipe `ps` takes a page to be 24 rows.
+        every: (options.headers == Headers::Repeat).then(|| rows.unwrap_or(24)),
+        width,
+        // A box around lines that wrap would fall apart.
+        frame: options.width == Width::Screen,
+    }
 }
 
 /// Lists the processes once. `false` if there was none to list.
@@ -165,7 +258,8 @@ fn run(options: &Options, out: &mut impl Write) -> io::Result<bool> {
     };
     options.select.apply(&mut processes);
     let users = process::user_names();
-    let context = columns::Context::new(users.clone());
+    let mut context = columns::Context::new(users.clone());
+    context.true_names = options.true_names;
     let in_tree = options.tree != Tree::None && own_view.is_none();
     columns::sort(&mut processes, &options.order, in_tree, &context);
 
@@ -178,12 +272,18 @@ fn run(options: &Options, out: &mut impl Write) -> io::Result<bool> {
             lines.push(display::footer(&processes, None, view.width));
         }
         None => {
-            let columns = options.format.clone().unwrap_or(Format::Default).columns();
-            let rows = rows(&processes, options.tree);
+            let columns = options.columns();
+            let threads = read_threads(&processes, options, &context);
+            let rows = match options.threads {
+                Threads::None => rows(&processes, options.tree),
+                Threads::Rows => threads.iter().flatten().map(Row::new).collect(),
+                Threads::Under => under(&processes, &threads),
+            };
+            let page = page(options, width);
             match width {
-                Some(total) => lines = table::colored(&columns, &rows, &context, total),
+                Some(_) => lines = table::colored(&columns, &rows, &context, &page),
                 None => {
-                    for line in table::plain(&columns, &rows, &context) {
+                    for line in table::plain(&columns, &rows, &context, &page) {
                         writeln!(out, "{line}")?;
                     }
                 }

@@ -24,10 +24,19 @@ and all column names.
 | `-e`, `-A`, `--all`     | all processes                                 |
 | `-p`, `--pid LIST`      | these processes; a bare number works too      |
 | `-u`, `U`, `--user LIST`| the processes of these users                  |
+| `-C LIST`               | the processes of these programs               |
+| `--ppid LIST`           | the children of these processes               |
+| `-t`, `t`, `T`, `--tty` | by terminal                                   |
 | `a`, `x`                | BSD: of all users; also without a terminal    |
 | `-f`                    | full format                                   |
 | `u`                     | user format, as in `aux`                      |
+| `-l`, `-ly`, `l`        | long formats                                  |
 | `-o`, `o`, `--format`   | columns of your choice                        |
+| `c`                     | program names instead of command lines        |
+| `-L`, `-T`, `H`, `m`    | threads                                       |
+| `--no-headers`, `h`     | no header line                                |
+| `--headers`             | the header on every page                      |
+| `w`, `ww`, `--width N`  | how long lines may be                         |
 | `--sort`, `k LIST`      | sort by columns; `cpu`, `mem`: biggest first  |
 | `--tree`, `--forest`, `f` | show the process tree                       |
 | `-H`                    | tree by indenting only                        |
@@ -421,5 +430,5 @@ then `TIME`, then the small bars. These are neops's own columns; for those of
 
 ## Not yet done
 
-Part of `ps` is still missing, such as threads (`-L`) and selecting by name
-(`-C`); see the [roadmap](ROADMAP.md).
+Part of `ps` is still missing, such as the job format (`j`) and selecting by
+session (`-s`); see the [roadmap](ROADMAP.md).

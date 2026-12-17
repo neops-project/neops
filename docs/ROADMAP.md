@@ -8,8 +8,8 @@ something central.
 
 ## What neops has today
 
-Phase 1, the commands people type every day, is done. `tests/like_ps.rs`
-compares these with `ps` on the same machine.
+Phases 1 and 2, what people type every day and in regular use, are done.
+`tests/like_ps.rs` compares these with `ps` on the same machine.
 
 | `ps` | neops | |
 |---|---|---|
@@ -22,21 +22,16 @@ compares these with `ps` on the same machine.
 | `--sort`, `k` | same, also the words `cpu` and `mem` | |
 | `--forest`, `f`, `-H` | same, also `--tree` | |
 | exit status 1 when nothing matches | same | 2 for wrong usage, where `ps` has 1 |
+| `-C`, `--ppid` | same | |
+| `-t`, `t`, `T`, `--tty` | same | |
+| `-L`, `-T`, `H`, `m`, `-m` | same | with `--sort` neops keeps the threads that `ps` drops |
+| `--no-headers`, `h`, `--headers` | same | |
+| `w`, `-w`, `--width`, `--cols`, `--columns` | same | |
+| `-l`, `-ly`, `l` | same | |
+| `c` | same | |
 
 In a pipe the output matches `ps`; on a terminal neops adds a frame and bars.
 `-s` no longer stands for `--sort`.
-
-## Phase 2: regular use
-
-| # | Feature | Example | What it needs | Size |
-|--:|---|---|---|:-:|
-| 10 | Select by name | `ps -C nginx` | `-C` | S |
-| 11 | Threads | `ps -eLf`, `ps -T -p 1234` | `-L`, `-T`, `H`, `m`, `-m`; LWP, NLWP, SPID | M |
-| 12 | Header and width | `ps -e --no-headers`, `ps auxww` | `--no-headers`, `h`, `--headers`; `w`, `ww`, `--width`, `--cols` | S |
-| 13 | Children of a process | `ps --ppid 1` | `--ppid` | S |
-| 14 | Long format | `ps -l` | `-l`, `l`, `-y`; F, PRI, ADDR, SZ, WCHAN | M |
-| 15 | True command name | `ps -ec`, `ps axc` | `c` | S |
-| 16 | Select by terminal | `ps -t pts/0` | `-t`, `t`, `T`, `--tty` | S |
 
 ## Phase 3: now and then
 

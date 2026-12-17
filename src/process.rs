@@ -9,6 +9,8 @@ pub const TICKS_PER_SECOND: u64 = 100;
 #[derive(Clone, Default)]
 pub struct Process {
     pub pid: u32,
+    /// The thread, where one of several is meant; else the same as `pid`.
+    pub tid: u32,
     pub ppid: u32,
     /// The effective user, whose rights the process has.
     pub uid: u32,
@@ -29,6 +31,8 @@ pub struct Process {
     pub priority: i32,
     pub processor: u32,
     pub policy: u32,
+    /// The kernel's `PF_` flags.
+    pub flags: u64,
     pub state: char,
     /// Priority from -20 (high) to 19 (low).
     pub nice: i32,
@@ -66,6 +70,7 @@ struct Stat {
     stime: u64,
     nice: i32,
     start_time: u64,
+    flags: u64,
 }
 
 fn parse_stat(line: &str) -> Option<Stat> {
@@ -87,6 +92,7 @@ fn parse_stat(line: &str) -> Option<Stat> {
         tty_nr: number(4)? as u32,
         foreground_group: fields.get(5)?.parse().ok()?,
         priority: fields.get(15)?.parse().ok()?,
+        flags: number(6)?,
         // Not there with very old kernels.
         processor: number(36).unwrap_or(0) as u32,
         policy: number(38).unwrap_or(0) as u32,
@@ -195,13 +201,31 @@ pub fn user_names() -> HashMap<u32, String> {
 
 /// Reads one process. Returns `None` if it exited in the meantime.
 pub fn read_process(pid: u32, uptime: f64) -> Option<Process> {
-    let line = fs::read(format!("/proc/{pid}/stat")).ok()?;
+    read_task(&format!("/proc/{pid}"), pid, pid, uptime)
+}
+
+/// The threads of a process, each as if it were one, in the order of their
+/// numbers.
+pub fn read_threads(pid: u32, uptime: f64) -> Vec<Process> {
+    let Ok(entries) = fs::read_dir(format!("/proc/{pid}/task")) else {
+        return Vec::new();
+    };
+    let mut threads: Vec<u32> = entries
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+        .collect();
+    threads.sort_unstable();
+    let read = |tid| read_task(&format!("/proc/{pid}/task/{tid}"), pid, tid, uptime);
+    threads.into_iter().filter_map(read).collect()
+}
+
+fn read_task(path: &str, pid: u32, tid: u32, uptime: f64) -> Option<Process> {
+    let line = fs::read(format!("{path}/stat")).ok()?;
     let stat = parse_stat(&String::from_utf8_lossy(&line))?;
     // The name is between the first '(' and the last ')'.
     let open = line.iter().position(|&b| b == b'(')?;
     let close = line.iter().rposition(|&b| b == b')')?;
     let raw_name = line.get(open + 1..close)?.to_vec();
-    let status = read_lossy(&format!("/proc/{pid}/status"))?;
+    let status = read_lossy(&format!("{path}/status"))?;
 
     // "Uid:" and "Gid:" list real, effective, saved and filesystem ids.
     let ids = |key: &str| -> Option<(u32, u32)> {
@@ -216,7 +240,7 @@ pub fn read_process(pid: u32, uptime: f64) -> Option<Process> {
             .unwrap_or(0)
     };
 
-    let mut raw_command = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    let mut raw_command = fs::read(format!("{path}/cmdline")).unwrap_or_default();
     while raw_command.last() == Some(&0) {
         raw_command.pop();
     }
@@ -244,6 +268,7 @@ pub fn read_process(pid: u32, uptime: f64) -> Option<Process> {
 
     Some(Process {
         pid,
+        tid,
         ppid: stat.ppid,
         uid,
         real_uid,
@@ -259,6 +284,7 @@ pub fn read_process(pid: u32, uptime: f64) -> Option<Process> {
         priority: stat.priority,
         processor: stat.processor,
         policy: stat.policy,
+        flags: stat.flags,
         state: stat.state,
         nice: stat.nice,
         tty_nr: stat.tty_nr,

@@ -7,7 +7,11 @@ neops \- a modern ps: process list, task manager and a live 3D view of the syste
 .
 .SH SYNOPSIS
 .B neops
-.RB [ \-eAfH ]
+.RB [ \-eAfHlyLTmw ]
+.RB [ \-C
+.IR LIST ]
+.RB [ \-t
+.IR LIST ]
 .RB [ \-p
 .IR LIST ]
 .RB [ \-u
@@ -24,7 +28,8 @@ neops \- a modern ps: process list, task manager and a live 3D view of the syste
 .RB [ a ]\c
 .RB [ u ]\c
 .RB [ x ]\c
-.RB [ f ]
+.RB [ f ]\c
+.RB [ w ]
 .RI [ PID ...]
 .br
 .B neops
@@ -125,12 +130,29 @@ BSD style: also the processes without a terminal. Together,
 .B ax
 means all.
 .PP
-.B \-p
+.TP
+.BI "\-C " LIST
+The processes of these programs, by name. The system keeps 15 characters of a
+name, so what follows them does not count.
+.TP
+.BI "\-\-ppid " LIST
+The children of these processes.
+.TP
+.BR \-t ", " t ", " \-\-tty " \fILIST\fR"
+The processes on these terminals, such as
+.BR pts/0 " or " tty1 ;
+.B ?
+means those without one.
+.B \-t
 and
-.B \-u
-add up, and
+.B t
+alone, or
+.BR T ,
+mean the terminal you are on.
+.PP
+These lists add up, and
 .B \-e
-includes them.
+includes them all.
 .
 .SS Which columns
 .TP
@@ -150,9 +172,80 @@ renames a column. An empty header, as in
 .BR "\-o pid=" ,
 leaves it blank, and when all are empty there is no header line.
 .PP
+.TP
+.B \-l
+Long: F, S, UID, PID, PPID, C, PRI, NI, ADDR, SZ, WCHAN, TTY, TIME and CMD.
+With
+.B \-f
+it also has STIME and the whole command line.
+.TP
+.BR \-y ", " \-ly
+With
+.BR \-l :
+RSS instead of F and ADDR.
+.TP
+.B l
+The long format of BSD: F, UID, PID, PPID, PRI, NI, VSZ, RSS, WCHAN, STAT, TTY,
+TIME and COMMAND.
+.TP
+.B c
+Show the name of the program instead of its command line.
+.PP
 BSD options without
 .B u
-show PID, TTY, STAT, TIME and COMMAND.
+or
+.B l
+show PID, TTY, STAT, TIME and COMMAND. As in
+.BR ps ,
+a BSD option beside
+.B \-f
+or
+.B \-l
+changes how time and command are shown, and beside
+.B \-f
+adds STAT.
+.
+.SS Threads
+.TP
+.B \-L
+One row for each thread, with its number in the column LWP, and with
+.B \-f
+also the number of threads, NLWP.
+.TP
+.B \-T
+One row for each thread, with its number in the column SPID.
+.TP
+.B H
+Threads as if they were processes.
+.TP
+.BR m ", " \-m
+Each process followed by its threads. A
+.B \-
+stands where a value belongs to the other of the two.
+.PP
+.BR \-L " and " \-T
+cannot be combined, nor can
+.BR H " and " m ,
+and threads cannot be shown as a tree.
+.
+.SS Headers and width
+.TP
+.BR \-\-no\-headers ", " \-\-no\-heading ", " h
+Leave out the header line.
+.TP
+.B \-\-headers
+Repeat the header on every page: the height of the terminal, or 24 lines into a
+pipe.
+.TP
+.BR w ", " \-w
+Lines of up to 132 characters. Twice,
+.BR ww ,
+never cut a line. Into a pipe lines are not cut anyway.
+.TP
+.BR \-\-width ", " \-\-cols ", " \-\-columns " \fIN\fR"
+Cut lines at
+.I N
+characters.
 .
 .SS Order and tree
 .TP
@@ -270,6 +363,20 @@ Time since the start, readable or in seconds.
 .B start start_time bsdstart lstart
 When it started, from short to complete. Also as stime.
 .TP
+.B f flags sz addr
+Flags of the process, its size in pages of memory, and a column that
+.B ps
+keeps for the sake of old scripts. Also as flag.
+.TP
+.B opri priority
+The priority as
+.B \-l
+and
+.B l
+show it. Lower numbers run first, while for
+.B pri
+higher ones do.
+.TP
 .B unit cgroup
 The systemd unit and the control group it belongs to.
 .
@@ -282,16 +389,16 @@ Scripts written for
 .B ps
 can read it.
 .SS On a terminal
-With
-.BR \-f ,
-.BR u ,
-.B \-o
-or BSD options, the columns are those of
+With an option that chooses columns, lists threads or changes headers or width,
+and with BSD options, the columns are those of
 .BR ps ,
 in a frame, with small bars for
 .B %CPU
 and
 .BR %MEM .
+With
+.BR w ", " ww " or " \-\-width
+there is no frame, so that long lines can wrap.
 Without any of these,
 .B neops
 shows its own columns:
@@ -662,6 +769,22 @@ neops \-eo pid,user,%mem,rss,comm \-\-sort=\-rss | head \-11
 .EE
 .RE
 .PP
+The threads of a program and what each is waiting for:
+.PP
+.RS
+.EX
+neops \-C pipewire \-L \-o pid,lwp,stat,wchan,comm
+.EE
+.RE
+.PP
+The children of a process, without a header line:
+.PP
+.RS
+.EX
+neops \-\-ppid 1 \-o pid=,comm=
+.EE
+.RE
+.PP
 In a script, the name of a process, and whether it still runs:
 .PP
 .RS
@@ -705,9 +828,8 @@ neops \-\-serve \-\-anonymous
 .SH LIMITATIONS
 Linux only. Part of
 .BR ps (1)
-is still missing, such as threads, selecting by program name or terminal, the
-long format, and wider or header\-less output
-.RB ( w ", " \-\-no\-headers );
+is still missing, such as the job format, selecting by session or group, the
+environment and security labels;
 .I docs/ROADMAP.md
 lists it all. User and group names come from
 .I /etc/passwd
@@ -715,6 +837,22 @@ and
 .IR /etc/group
 only. UDP traffic and Unix sockets are not counted by the live web. Flame
 graphs of scripts show the interpreter, not the functions of the script.
+.PP
+In one case
+.B neops
+differs on purpose: with
+.B \-\-sort
+and
+.BR \-L ", " \-T " or " m ,
+some versions of
+.B ps
+leave out the threads;
+.B neops
+lists them.
+.PP
+Wrong options end with status 2, where
+.B ps
+uses 1.
 .
 .SH SEE ALSO
 .BR ps (1),

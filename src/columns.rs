@@ -11,6 +11,15 @@ use crate::process::{self, read_lossy, sanitize, tty_name, Process, TICKS_PER_SE
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
     Pid,
+    /// A thread of the process.
+    Tid,
+    Flags,
+    /// The priority as `ps -l` counts it.
+    Opri,
+    /// The priority as the kernel counts it.
+    Priority,
+    Addr,
+    Sz,
     Ppid,
     User,
     Ruser,
@@ -110,9 +119,16 @@ const SPECS: &[Spec] = &[
     Spec("nlwp", "NLWP", 4, RIGHT, Key::Nlwp),
     Spec("thcount", "THCNT", 5, RIGHT, Key::Nlwp),
     // Without the thread options a process is its first thread.
-    Spec("lwp", "LWP", 7, RIGHT, Key::Pid),
-    Spec("tid", "TID", 7, RIGHT, Key::Pid),
-    Spec("spid", "SPID", 7, RIGHT, Key::Pid),
+    Spec("lwp", "LWP", 7, RIGHT, Key::Tid),
+    Spec("tid", "TID", 7, RIGHT, Key::Tid),
+    Spec("spid", "SPID", 7, RIGHT, Key::Tid),
+    Spec("f", "F", 1, RIGHT, Key::Flags),
+    Spec("flag", "F", 1, RIGHT, Key::Flags),
+    Spec("flags", "F", 1, RIGHT, Key::Flags),
+    Spec("opri", "PRI", 3, RIGHT, Key::Opri),
+    Spec("priority", "PRI", 3, RIGHT, Key::Priority),
+    Spec("addr", "ADDR", 4, RIGHT, Key::Addr),
+    Spec("sz", "SZ", 5, RIGHT, Key::Sz),
     Spec("psr", "PSR", 3, RIGHT, Key::Psr),
     Spec("wchan", "WCHAN", 6, LEFT, Key::Wchan),
     Spec("pgid", "PGID", 7, RIGHT, Key::Pgid),
@@ -167,6 +183,10 @@ pub enum Format {
     Full,
     /// `u`
     User,
+    /// `-l`, with `-f` or `-y`.
+    Long { full: bool, rss: bool },
+    /// `l`
+    BsdLong,
     /// `-o`
     Custom(Vec<Column>),
 }
@@ -197,6 +217,34 @@ impl Format {
                 "start_time",
                 "bsdtime",
                 "command",
+            ]),
+            Format::Long { full, rss } => {
+                let (user, start, command) = if *full {
+                    ("user", Some("stime"), "cmd")
+                } else {
+                    ("uid", None, "ucmd")
+                };
+                let memory = if *rss { "rss" } else { "addr" };
+                let mut names = vec!["f", "s", user, "pid", "ppid", "c", "opri", "ni"];
+                names.extend([memory, "sz", "wchan"]);
+                names.extend(start);
+                names.extend(["tname", "time", command]);
+                if *rss {
+                    names.remove(0);
+                }
+                let mut columns = named(&names);
+                // `-l` leaves less room for it than `-o` does.
+                for column in columns.iter_mut().filter(|c| c.key == Key::Addr) {
+                    column.width = 1;
+                }
+                for column in columns.iter_mut().filter(|c| c.key == Key::User) {
+                    column.header = "UID".to_string();
+                }
+                columns
+            }
+            Format::BsdLong => named(&[
+                "f", "uid", "pid", "ppid", "priority", "ni", "vsz", "rss", "wchan", "stat",
+                "tname", "bsdtime", "command",
             ]),
             Format::Custom(columns) => columns.clone(),
         }
@@ -230,10 +278,34 @@ mod clock {
     }
 }
 
+/// Whether a column tells about a process as a whole, about one of its
+/// threads, or about either. It decides what `m` leaves blank.
+#[derive(Debug, PartialEq)]
+pub enum Of {
+    Process,
+    Thread,
+    Either,
+}
+
+pub fn of(key: Key) -> Of {
+    use Key::*;
+    match key {
+        Pid | Ppid | Pgid | Sid | Nlwp | Comm | Args | Mem | Rss | Vsz | Sz | Tty | Cgroup => {
+            Of::Process
+        }
+        Tid | Stat | State | Nice | Pri | Opri | Priority | Psr | Wchan => Of::Thread,
+        _ => Of::Either,
+    }
+}
+
 /// What the values are computed from besides the process itself.
 pub struct Context {
     /// Whether text may go beyond ASCII.
     utf8: bool,
+    /// `c`: commands by their name, without arguments.
+    pub true_names: bool,
+    /// The size of a page of memory in KiB.
+    page_kib: u64,
     users: HashMap<u32, String>,
     groups: OnceCell<HashMap<u32, String>>,
     memory_kib: u64,
@@ -262,6 +334,8 @@ impl Context {
             memory_kib: number("/proc/meminfo", "MemTotal:"),
             uptime: (process::uptime_seconds() * HZ as f64) as u64,
             utf8: locale::utf8(),
+            true_names: false,
+            page_kib: page_size() / 1024,
             boot: number("/proc/stat", "btime ") as i64,
             now,
         }
@@ -299,14 +373,24 @@ impl Context {
 
     /// Processor use over the whole life of the process, in tenths of a percent.
     fn cpu(&self, p: &Process) -> u64 {
-        (p.cpu_ticks * 1000 / HZ)
-            .checked_div(self.age(p))
-            .unwrap_or(0)
+        // Unlike the elapsed time, `ps` does not round the age down here.
+        let age = self.uptime.saturating_sub(p.start_time);
+        (p.cpu_ticks * 1000).checked_div(age).unwrap_or(0)
     }
 
     fn memory(&self, p: &Process) -> u64 {
         (p.rss_kib * 1000).checked_div(self.memory_kib).unwrap_or(0)
     }
+}
+
+fn page_size() -> u64 {
+    extern "C" {
+        fn sysconf(name: std::ffi::c_int) -> std::ffi::c_long;
+    }
+    const PAGE_SIZE: std::ffi::c_int = 30;
+    // SAFETY: only reads a setting of the system.
+    let size = unsafe { sysconf(PAGE_SIZE) };
+    u64::try_from(size).unwrap_or(4096).max(1024)
 }
 
 /// Days, hours, minutes and seconds.
@@ -465,28 +549,26 @@ fn command_line(p: &Process, utf8: bool) -> String {
 
 /// What `column` shows for `p`.
 pub fn value(column: &Column, p: &Process, context: &Context) -> String {
-    // Names that do not fit end in a plus sign, as with `ps`.
-    let fitting = |name: String| {
-        if name.chars().count() <= column.width {
-            name
-        } else {
-            let kept: String = name.chars().take(column.width - 1).collect();
-            format!("{kept}+")
-        }
-    };
     let started = |format: &str| clock::format(context.started(p), format);
     match column.key {
         Key::Pid => p.pid.to_string(),
         Key::Ppid => p.ppid.to_string(),
-        Key::User => fitting(context.user(p.uid)),
-        Key::Ruser => fitting(context.user(p.real_uid)),
+        Key::Tid => p.tid.to_string(),
+        Key::Flags => ((p.flags >> 6) & 7).to_string(),
+        Key::Opri => (p.priority + 60).to_string(),
+        Key::Priority => p.priority.to_string(),
+        Key::Addr => "-".to_string(),
+        Key::Sz => (p.virtual_kib / context.page_kib).to_string(),
+        Key::User => context.user(p.uid),
+        Key::Ruser => context.user(p.real_uid),
         Key::Uid => p.uid.to_string(),
         Key::Ruid => p.real_uid.to_string(),
-        Key::Group => fitting(context.group(p.gid)),
-        Key::Rgroup => fitting(context.group(p.real_gid)),
+        Key::Group => context.group(p.gid),
+        Key::Rgroup => context.group(p.real_gid),
         Key::Gid => p.gid.to_string(),
         Key::Rgid => p.real_gid.to_string(),
         Key::Comm => name(p, context.utf8),
+        Key::Args if context.true_names => name(p, context.utf8),
         Key::Args => command_line(p, context.utf8),
         // These three come padded from `ps`, so a column before them that is
         // too wide cannot take their room.
@@ -555,7 +637,7 @@ pub fn value(column: &Column, p: &Process, context: &Context) -> String {
         Key::Nlwp => p.threads.to_string(),
         Key::Psr => p.processor.to_string(),
         Key::Wchan => {
-            let waits = read_lossy(&format!("/proc/{}/wchan", p.pid)).unwrap_or_default();
+            let waits = read_lossy(&format!("/proc/{}/wchan", p.tid)).unwrap_or_default();
             match waits.trim() {
                 "" | "0" => "-".to_string(),
                 name => sanitize(name),
@@ -572,6 +654,10 @@ pub fn value(column: &Column, p: &Process, context: &Context) -> String {
 fn number(key: Key, p: &Process, context: &Context) -> Option<i64> {
     let number = match key {
         Key::Pid => p.pid as i64,
+        Key::Tid => p.tid as i64,
+        Key::Flags => ((p.flags >> 6) & 7) as i64,
+        Key::Opri | Key::Priority => p.priority as i64,
+        Key::Sz => p.virtual_kib as i64,
         Key::Ppid => p.ppid as i64,
         Key::Uid => p.uid as i64,
         Key::Ruid => p.real_uid as i64,

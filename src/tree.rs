@@ -76,6 +76,7 @@ pub mod tests {
     pub fn process(pid: u32, ppid: u32) -> Process {
         Process {
             pid,
+            tid: pid,
             ppid,
             state: 'S',
             name: format!("p{pid}"),
