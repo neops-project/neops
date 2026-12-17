@@ -33,6 +33,11 @@ pub struct Process {
     pub policy: u32,
     /// The kernel's `PF_` flags.
     pub flags: u64,
+    /// Page faults that needed no read from the drive, and those that did.
+    pub minor_faults: u64,
+    pub major_faults: u64,
+    /// The size of the program's own code, 0 where it may not be seen.
+    pub code_bytes: u64,
     pub state: char,
     /// Priority from -20 (high) to 19 (low).
     pub nice: i32,
@@ -71,6 +76,9 @@ struct Stat {
     nice: i32,
     start_time: u64,
     flags: u64,
+    minor_faults: u64,
+    major_faults: u64,
+    code_bytes: u64,
 }
 
 fn parse_stat(line: &str) -> Option<Stat> {
@@ -93,6 +101,11 @@ fn parse_stat(line: &str) -> Option<Stat> {
         foreground_group: fields.get(5)?.parse().ok()?,
         priority: fields.get(15)?.parse().ok()?,
         flags: number(6)?,
+        minor_faults: number(7)?,
+        major_faults: number(9)?,
+        code_bytes: number(24)
+            .unwrap_or(0)
+            .saturating_sub(number(23).unwrap_or(0)),
         // Not there with very old kernels.
         processor: number(36).unwrap_or(0) as u32,
         policy: number(38).unwrap_or(0) as u32,
@@ -187,7 +200,16 @@ pub fn read_details(pid: u32) -> Option<Details> {
 
 /// Maps user ids to names using `/etc/passwd`.
 pub fn user_names() -> HashMap<u32, String> {
-    read_lossy("/etc/passwd")
+    names("/etc/passwd")
+}
+
+pub fn group_names() -> HashMap<u32, String> {
+    names("/etc/group")
+}
+
+/// The names and numbers in a file such as `/etc/passwd`.
+fn names(path: &str) -> HashMap<u32, String> {
+    read_lossy(path)
         .unwrap_or_default()
         .lines()
         .filter_map(|line| {
@@ -210,12 +232,12 @@ pub fn read_threads(pid: u32, uptime: f64) -> Vec<Process> {
     let Ok(entries) = fs::read_dir(format!("/proc/{pid}/task")) else {
         return Vec::new();
     };
-    let mut threads: Vec<u32> = entries
+    // In the order the kernel lists them, the oldest first, as `ps` does. The
+    // numbers start again after the highest, so they are not sorted.
+    entries
         .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
-        .collect();
-    threads.sort_unstable();
-    let read = |tid| read_task(&format!("/proc/{pid}/task/{tid}"), pid, tid, uptime);
-    threads.into_iter().filter_map(read).collect()
+        .filter_map(|tid| read_task(&format!("/proc/{pid}/task/{tid}"), pid, tid, uptime))
+        .collect()
 }
 
 fn read_task(path: &str, pid: u32, tid: u32, uptime: f64) -> Option<Process> {
@@ -285,6 +307,9 @@ fn read_task(path: &str, pid: u32, tid: u32, uptime: f64) -> Option<Process> {
         processor: stat.processor,
         policy: stat.policy,
         flags: stat.flags,
+        minor_faults: stat.minor_faults,
+        major_faults: stat.major_faults,
+        code_bytes: stat.code_bytes,
         state: stat.state,
         nice: stat.nice,
         tty_nr: stat.tty_nr,

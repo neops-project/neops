@@ -193,6 +193,8 @@ neops auxww                     # command lines in full
 | `-e`, `-A`, `--all`, `ax` | all processes |
 | `-p`, `--pid LIST` | these processes; a bare number works too |
 | `-u`, `U`, `--user LIST` | the processes of these users |
+| `-s`, `-g`, `-G`, `-U`, `--group LIST` | by session, group or real user |
+| `-a`, `-d`, `r`, `-N` | without session leaders; only running; everything else |
 | `-C LIST` | the processes of these programs |
 | `--ppid LIST` | the children of these processes |
 | `-t`, `t`, `T`, `--tty` | by terminal |
@@ -202,6 +204,8 @@ neops auxww                     # command lines in full
 | `-l`, `-ly`, `l` | long formats |
 | `-o`, `o`, `--format LIST` | columns of your choice |
 | `c` | program names instead of command lines |
+| `j`, `-j`, `-F`, `v`, `-O LIST` | jobs, extra full, virtual memory, your columns added |
+| `Z`, `--context`, `e`, `L` | security label, environment, list of columns |
 | `-L`, `-T`, `H`, `m` | threads |
 | `--no-headers`, `h`, `--headers` | without or with repeated headers |
 | `w`, `ww`, `--width N` | how long lines may be |
@@ -238,9 +242,8 @@ with no build step. A test makes sure the man page lists every option.
 
 ## Limitations
 
-A young project. Part of `ps` is still missing, such as the job format,
-selecting by session or group and showing the environment; see the
-[roadmap](docs/ROADMAP.md). UDP traffic and Unix sockets are not counted. Flame
+A young project. The rare parts of `ps` are still missing, such as the signal
+and register formats, `-c` and `-q`; see the [roadmap](docs/ROADMAP.md). UDP traffic and Unix sockets are not counted. Flame
 graphs of scripts show the interpreter. Linux only.
 
 ## Third-party code

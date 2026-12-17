@@ -103,7 +103,7 @@ fn prints_what_ps_prints() {
     }
     let family = Family::start();
     let p = family.pids.as_str();
-    let formats: [&[&str]; 41] = [
+    let formats: [&[&str]; 86] = [
         &["-p", p],
         &["-f", "-p", p],
         &["u", "-p", p],
@@ -165,6 +165,51 @@ fn prints_what_ps_prints() {
         &["-f", "--width", "14", "-p", p],
         &["--cols=40", "-o", "pid,args", "-p", p],
         &["-f", "-w", "-p", p],
+        &["j", "-p", p],
+        &["-j", "-p", p],
+        &["-fj", "-p", p],
+        &["-jl", "-p", p],
+        &["-F", "-p", p],
+        &["-Fl", "-p", p],
+        &["v", "-p", p],
+        &["Z", "-p", p],
+        &["-Z", "-p", p],
+        &["--context", "-p", p],
+        &["--context", "-f", "-p", p],
+        &["-fZ", "-p", p],
+        &["uZ", "-p", p],
+        &["-Zj", "-p", p],
+        &["lZ", "-p", p],
+        &["O", "%cpu", "-p", p],
+        &["-O", "%cpu", "-p", p],
+        &["O", "comm,nlwp", "-p", p],
+        &["-O", "pid,user", "-p", p],
+        &["-F", "-L", "-p", p],
+        &["-j", "-L", "-p", p],
+        &["-F", "-m", "-p", p],
+        &["vm", "-p", p],
+        &["-ly", "-F", "-p", p],
+        &["-fj", "w", "-p", p],
+        &["j", "H", "-p", p],
+        &["-j", "-T", "-p", p],
+        &["-F", "c", "-p", p],
+        &["v", "e", "-p", p],
+        &["-F", "e", "-p", p],
+        &["e", "-p", p],
+        &["eww", "-p", p],
+        &["-o", "pid,args", "e", "-p", p],
+        &["-o", "pid,comm", "e", "-p", p],
+        &["-f", "e", "-p", p],
+        &["-o", "pid,tpgid,trs,drs,majflt,minflt,label", "-p", p],
+        &["-o", "pid,context", "-p", p],
+        &["-fO", "%cpu", "-p", p],
+        &["-ef", "-o", "pid,comm", "-p", p],
+        &["--context", "-f", "-p", p],
+        &["-o", "pid,label,rss,comm", "-p", p],
+        &["-f", "-o", "pid,args", "-p", p],
+        &["-r", "-p", p],
+        &["-s", "999999", "-p", p],
+        &["-N", "-e", "-o", "pid"],
     ];
     let mut differences: Vec<String> = formats.iter().filter_map(|a| same(a).err()).collect();
 
@@ -364,7 +409,7 @@ fn selects_what_ps_selects() {
     let family = Family::start();
     let user = ps(&["-o", "uid=", "-p", "1"]).0.trim().to_string();
     let me = run("id", &["-un"]).0.trim().to_string();
-    let selections: [&[&str]; 9] = [
+    let selections: [&[&str]; 22] = [
         &[],
         &["-e"],
         &["a"],
@@ -374,6 +419,19 @@ fn selects_what_ps_selects() {
         &["-u", &me],
         &["-u", &user],
         &["U", &me],
+        &["-a"],
+        &["-d"],
+        &["-N", "-p", "1"],
+        &["-N", "-u", &me],
+        &["-N", "x"],
+        &["-s", "1"],
+        &["-g", "1"],
+        &["-g", "root"],
+        &["--group", "0"],
+        &["-G", "root"],
+        &["-U", &me],
+        &["-U", "root", "-u", "root"],
+        &["-d", "-N"],
     ];
     for selection in selections {
         // Only the PID and the name, which the BSD forms allow as well.

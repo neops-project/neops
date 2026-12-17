@@ -40,12 +40,22 @@ Options can be written as for ps: -ef, aux, --pid=1.
 
 Which processes:
   -e, -A, --all        all processes
+  a  x                 BSD style: of all users; also without a terminal
+  -a, -d               all but session leaders; -a also needs a terminal
+  r                    only those that are running
+  -N, --deselect       all the others instead
+
+Chosen by list:
   -p, --pid <LIST>     these process IDs; a bare number works too
   -u, --user <LIST>    the processes of these users
+  -U, --User <LIST>    by real user
   -C <LIST>            the processes of these programs
       --ppid <LIST>    the children of these processes
+  -s, --sid <LIST>     the processes of these sessions
+  -g <LIST>            by session, or by group if it has names
+      --group <LIST>   by effective group
+  -G, --Group <LIST>   by real group
   -t, --tty <LIST>     the processes on these terminals; T or t: on this one
-  a  x                 BSD style: of all users; also without a terminal
 
 Which columns:
   -f                   full: user, parent, start, command
@@ -53,7 +63,14 @@ Which columns:
   -l                   long: flags, state, priority, size and what it waits
                        for; -ly shows resident memory; l is the BSD form
   -o, --format <LIST>  columns of your choice, such as pid,%mem,comm=NAME
+  j, -j                jobs: with process group and session
+  -F                   like -f, with size, memory and processor
+  v                    virtual memory
+  -O <LIST>, O <LIST>  usual columns with yours after the PID
   c                    commands by name, without arguments
+  e                    show the environment behind each command
+  Z, -Z, -M, --context the security label
+  L                    list the names there are for -o
 
 Threads:
   -L, -T               one row for each thread, with its number (LWP, SPID)
@@ -84,7 +101,8 @@ Other ways to look:
       --no-mouse       leave the mouse to the terminal in --live
       --compact        leave out the dashboard with the diagrams
       --no-color       disable colors
-  -h, --help           show this help";
+  -V, --version        show the version
+  -h, --help [TOPIC]   this help, or simple, list, output, threads or misc";
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Sort {
@@ -260,6 +278,7 @@ fn run(options: &Options, out: &mut impl Write) -> io::Result<bool> {
     let users = process::user_names();
     let mut context = columns::Context::new(users.clone());
     context.true_names = options.true_names;
+    context.environment = options.environment;
     let in_tree = options.tree != Tree::None && own_view.is_none();
     columns::sort(&mut processes, &options.order, in_tree, &context);
 
@@ -296,12 +315,45 @@ fn run(options: &Options, out: &mut impl Write) -> io::Result<bool> {
     Ok(!processes.is_empty())
 }
 
+/// The parts of the help, by the names `ps` gives them, and the headings
+/// they cover.
+const TOPICS: [(&str, &[&str]); 6] = [
+    ("simple", &["Which processes"]),
+    ("list", &["Chosen by list"]),
+    (
+        "output",
+        &["Which columns", "Order and tree", "Headers and width"],
+    ),
+    ("threads", &["Threads"]),
+    ("misc", &["Other ways to look"]),
+    ("all", &[""]),
+];
+
+/// The help, or the part of it about `topic`.
+fn help(topic: &str) -> Option<String> {
+    if topic.is_empty() {
+        return Some(HELP.to_string());
+    }
+    // A topic may be given by its first letter.
+    let (_, headings) = TOPICS
+        .iter()
+        .find(|t| t.0 == topic || (topic.len() == 1 && t.0.starts_with(topic)))?;
+    let parts = HELP
+        .split("\n\n")
+        .filter(|part| headings.iter().any(|h| part.starts_with(h)));
+    Some(parts.collect::<Vec<_>>().join("\n\n"))
+}
+
 fn main() -> ExitCode {
     let users = |name: &str| {
         let found = process::user_names().into_iter().find(|u| u.1 == name);
         found.map(|u| u.0)
     };
-    let options = match args::parse(env::args().skip(1), &users) {
+    let groups = |name: &str| {
+        let found = process::group_names().into_iter().find(|g| g.1 == name);
+        found.map(|g| g.0)
+    };
+    let options = match args::parse(env::args().skip(1), &users, &groups) {
         Ok(options) => options,
         Err(message) => {
             eprintln!("neops: {message}\n\n{HELP}");
@@ -309,7 +361,31 @@ fn main() -> ExitCode {
         }
     };
     if options.help {
-        println!("{HELP}");
+        match help(&options.topic) {
+            Some(text) => println!("{text}"),
+            None => {
+                eprintln!(
+                    "neops: unknown help topic '{}'; there are {}",
+                    options.topic,
+                    TOPICS.map(|topic| topic.0).join(", ")
+                );
+                return ExitCode::from(2);
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
+    if options.version {
+        println!("neops {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
+    if options.list_columns {
+        let mut out = io::stdout().lock();
+        for (name, header) in columns::names() {
+            // Stop quietly if the reader has had enough, such as `head`.
+            if writeln!(out, "{name:<12} {header:<8}").is_err() {
+                break;
+            }
+        }
         return ExitCode::SUCCESS;
     }
 

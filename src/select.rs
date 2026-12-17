@@ -20,6 +20,22 @@ pub struct Selection {
     pub ttys: Vec<u32>,
     /// `T`: the terminal of neops.
     pub own_tty: bool,
+    /// `-s`: session ids.
+    pub sessions: Vec<u32>,
+    /// `--group` and `-g` with names: effective group ids.
+    pub groups: Vec<u32>,
+    /// `-G`: real group ids.
+    pub real_groups: Vec<u32>,
+    /// `-U`: real user ids.
+    pub real_users: Vec<u32>,
+    /// `-a`: all but session leaders and those without a terminal.
+    pub not_leaders_with_tty: bool,
+    /// `-d`: all but session leaders.
+    pub not_leaders: bool,
+    /// `r`: of the chosen ones, only those that are running.
+    pub running: bool,
+    /// `-N`: all the others instead.
+    pub negate: bool,
     /// Whether any option was written the BSD way, without a dash. It changes
     /// what is listed when nothing else says so.
     pub bsd: bool,
@@ -32,12 +48,35 @@ pub struct Selection {
 impl Selection {
     /// Whether processes were named, one by one or by their user.
     pub fn has_lists(&self) -> bool {
-        let lists = [&self.pids, &self.users, &self.parents, &self.ttys];
+        let lists = [
+            &self.pids,
+            &self.users,
+            &self.parents,
+            &self.ttys,
+            &self.sessions,
+            &self.groups,
+            &self.real_groups,
+            &self.real_users,
+        ];
         self.own_tty || !self.names.is_empty() || lists.iter().any(|list| !list.is_empty())
+    }
+
+    /// Whether anything but the usual choice was asked for.
+    pub fn narrowed(&self) -> bool {
+        self.has_lists()
+            || self.not_leaders
+            || self.not_leaders_with_tty
+            || self.running
+            || self.negate
     }
 
     /// Whether `p` is listed. `own` is the user and terminal of neops.
     fn takes(&self, p: &Process, own: (u32, u32)) -> bool {
+        let chosen = self.chooses(p, own) && (!self.running || p.state == 'R');
+        chosen != self.negate
+    }
+
+    fn chooses(&self, p: &Process, own: (u32, u32)) -> bool {
         if self.all {
             return true;
         }
@@ -45,8 +84,21 @@ impl Selection {
             || self.users.contains(&p.uid)
             || self.names.iter().any(|name| named(p, name))
             || self.parents.contains(&p.ppid)
+            || self.sessions.contains(&p.session)
+            || self.groups.contains(&p.gid)
+            || self.real_groups.contains(&p.real_gid)
+            || self.real_users.contains(&p.real_uid)
             || self.ttys.contains(&p.tty_nr)
             || (self.own_tty && p.tty_nr == own.1);
+        let leader = p.session == p.pid;
+        let terminal = p.tty_nr != 0;
+        match (self.not_leaders_with_tty, self.not_leaders) {
+            (true, false) => return listed || (!leader && terminal),
+            (false, true) => return listed || !leader,
+            // What `ps` makes of both together.
+            (true, true) => return listed || !leader || terminal,
+            (false, false) => {}
+        }
         // What names processes replaces the usual choice; `a` and `x` add to it.
         if self.has_lists() && !self.any_user && !self.any_tty {
             return listed;
@@ -69,7 +121,7 @@ impl Selection {
         match own {
             Some(own) => processes.retain(|p| self.takes(p, own)),
             // Without knowing ourselves only what was named can be told apart.
-            None if self.has_lists() => processes.retain(|p| self.takes(p, (u32::MAX, 0))),
+            None if self.narrowed() => processes.retain(|p| self.takes(p, (u32::MAX, 0))),
             None => {}
         }
     }

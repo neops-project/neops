@@ -20,6 +20,14 @@ pub enum Key {
     Priority,
     Addr,
     Sz,
+    /// The process group the terminal listens to.
+    Tpgid,
+    MajorFaults,
+    MinorFaults,
+    Trs,
+    Drs,
+    /// The security label.
+    Label,
     Ppid,
     User,
     Ruser,
@@ -57,6 +65,13 @@ pub enum Key {
     Sid,
     Unit,
     Cgroup,
+}
+
+/// The names `-o` knows, with their headers, for `L`.
+pub fn names() -> Vec<(&'static str, &'static str)> {
+    let mut names: Vec<_> = SPECS.iter().map(|spec| (spec.0, spec.1)).collect();
+    names.sort_unstable();
+    names
 }
 
 /// A column by one of its names, with the header and width `ps` gives it.
@@ -129,6 +144,15 @@ const SPECS: &[Spec] = &[
     Spec("priority", "PRI", 3, RIGHT, Key::Priority),
     Spec("addr", "ADDR", 4, RIGHT, Key::Addr),
     Spec("sz", "SZ", 5, RIGHT, Key::Sz),
+    Spec("tpgid", "TPGID", 7, RIGHT, Key::Tpgid),
+    Spec("maj_flt", "MAJFL", 6, RIGHT, Key::MajorFaults),
+    Spec("majflt", "MAJFLT", 6, RIGHT, Key::MajorFaults),
+    Spec("min_flt", "MINFL", 6, RIGHT, Key::MinorFaults),
+    Spec("minflt", "MINFLT", 6, RIGHT, Key::MinorFaults),
+    Spec("trs", "TRS", 4, RIGHT, Key::Trs),
+    Spec("drs", "DRS", 5, RIGHT, Key::Drs),
+    Spec("label", "LABEL", 31, LEFT, Key::Label),
+    Spec("context", "CONTEXT", 31, LEFT, Key::Label),
     Spec("psr", "PSR", 3, RIGHT, Key::Psr),
     Spec("wchan", "WCHAN", 6, LEFT, Key::Wchan),
     Spec("pgid", "PGID", 7, RIGHT, Key::Pgid),
@@ -187,6 +211,12 @@ pub enum Format {
     Long { full: bool, rss: bool },
     /// `l`
     BsdLong,
+    /// `j`
+    BsdJobs,
+    /// `v`
+    Memory,
+    /// `--context`
+    Context,
     /// `-o`
     Custom(Vec<Column>),
 }
@@ -246,6 +276,21 @@ impl Format {
                 "f", "uid", "pid", "ppid", "priority", "ni", "vsz", "rss", "wchan", "stat",
                 "tname", "bsdtime", "command",
             ]),
+            Format::BsdJobs => named(&[
+                "ppid", "pid", "pgid", "sid", "tname", "tpgid", "stat", "uid", "bsdtime", "command",
+            ]),
+            Format::Memory => {
+                let mut columns = named(&[
+                    "pid", "tname", "stat", "bsdtime", "maj_flt", "trs", "drs", "rss", "%mem",
+                    "command",
+                ]);
+                // `v` gives the text size more room than `-o trs`.
+                for column in columns.iter_mut().filter(|c| c.key == Key::Trs) {
+                    column.width = 5;
+                }
+                columns
+            }
+            Format::Context => named(&["pid", "context", "command"]),
             Format::Custom(columns) => columns.clone(),
         }
     }
@@ -290,9 +335,8 @@ pub enum Of {
 pub fn of(key: Key) -> Of {
     use Key::*;
     match key {
-        Pid | Ppid | Pgid | Sid | Nlwp | Comm | Args | Mem | Rss | Vsz | Sz | Tty | Cgroup => {
-            Of::Process
-        }
+        Pid | Ppid | Pgid | Sid | Tpgid | Nlwp | Comm | Args | Mem | Rss | Vsz | Sz | Trs | Drs
+        | Tty | Cgroup => Of::Process,
         Tid | Stat | State | Nice | Pri | Opri | Priority | Psr | Wchan => Of::Thread,
         _ => Of::Either,
     }
@@ -304,6 +348,8 @@ pub struct Context {
     utf8: bool,
     /// `c`: commands by their name, without arguments.
     pub true_names: bool,
+    /// `e`: the environment behind each command.
+    pub environment: bool,
     /// The size of a page of memory in KiB.
     page_kib: u64,
     users: HashMap<u32, String>,
@@ -335,6 +381,7 @@ impl Context {
             uptime: (process::uptime_seconds() * HZ as f64) as u64,
             utf8: locale::utf8(),
             true_names: false,
+            environment: false,
             page_kib: page_size() / 1024,
             boot: number("/proc/stat", "btime ") as i64,
             now,
@@ -347,17 +394,7 @@ impl Context {
     }
 
     fn group(&self, gid: u32) -> String {
-        let groups = self.groups.get_or_init(|| {
-            read_lossy("/etc/group")
-                .unwrap_or_default()
-                .lines()
-                .filter_map(|line| {
-                    let mut parts = line.split(':');
-                    let name = parts.next()?;
-                    Some((parts.nth(1)?.parse().ok()?, sanitize(name)))
-                })
-                .collect()
-        });
+        let groups = self.groups.get_or_init(process::group_names);
         groups.get(&gid).cloned().unwrap_or_else(|| gid.to_string())
     }
 
@@ -547,6 +584,39 @@ fn command_line(p: &Process, utf8: bool) -> String {
     }
 }
 
+/// `e`: the command with the environment behind it, where it may be read.
+fn with_environment(command: String, p: &Process, context: &Context) -> String {
+    if !context.environment {
+        return command;
+    }
+    let mut bytes = std::fs::read(format!("/proc/{}/environ", p.tid)).unwrap_or_default();
+    while bytes.last() == Some(&0) {
+        bytes.pop();
+    }
+    if bytes.is_empty() {
+        return command;
+    }
+    for byte in &mut bytes {
+        if matches!(byte, 0 | b'\n') {
+            *byte = b' ';
+        }
+    }
+    format!("{command} {}", printable(&bytes, context.utf8))
+}
+
+/// What the security module of the kernel calls the process.
+fn label(p: &Process, utf8: bool) -> String {
+    let mut bytes = std::fs::read(format!("/proc/{}/attr/current", p.tid)).unwrap_or_default();
+    while matches!(bytes.last(), Some(0 | b'\n')) {
+        bytes.pop();
+    }
+    if bytes.is_empty() {
+        "-".to_string()
+    } else {
+        printable(&bytes, utf8)
+    }
+}
+
 /// What `column` shows for `p`.
 pub fn value(column: &Column, p: &Process, context: &Context) -> String {
     let started = |format: &str| clock::format(context.started(p), format);
@@ -567,9 +637,15 @@ pub fn value(column: &Column, p: &Process, context: &Context) -> String {
         Key::Rgroup => context.group(p.real_gid),
         Key::Gid => p.gid.to_string(),
         Key::Rgid => p.real_gid.to_string(),
-        Key::Comm => name(p, context.utf8),
-        Key::Args if context.true_names => name(p, context.utf8),
-        Key::Args => command_line(p, context.utf8),
+        Key::Comm => with_environment(name(p, context.utf8), p, context),
+        Key::Args if context.true_names => with_environment(name(p, context.utf8), p, context),
+        Key::Args => with_environment(command_line(p, context.utf8), p, context),
+        Key::Tpgid => p.foreground_group.to_string(),
+        Key::MajorFaults => p.major_faults.to_string(),
+        Key::MinorFaults => p.minor_faults.to_string(),
+        Key::Trs => (p.code_bytes / 1024).to_string(),
+        Key::Drs => ((p.virtual_kib * 1024).saturating_sub(p.code_bytes) / 1024).to_string(),
+        Key::Label => label(p, context.utf8),
         // These three come padded from `ps`, so a column before them that is
         // too wide cannot take their room.
         Key::Cpu => format!("{:>4}", tenths(context.cpu(p))),
@@ -658,6 +734,11 @@ fn number(key: Key, p: &Process, context: &Context) -> Option<i64> {
         Key::Flags => ((p.flags >> 6) & 7) as i64,
         Key::Opri | Key::Priority => p.priority as i64,
         Key::Sz => p.virtual_kib as i64,
+        Key::Tpgid => p.foreground_group,
+        Key::MajorFaults => p.major_faults as i64,
+        Key::MinorFaults => p.minor_faults as i64,
+        Key::Trs => p.code_bytes as i64,
+        Key::Drs => (p.virtual_kib * 1024).saturating_sub(p.code_bytes) as i64,
         Key::Ppid => p.ppid as i64,
         Key::Uid => p.uid as i64,
         Key::Ruid => p.real_uid as i64,

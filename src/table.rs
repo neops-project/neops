@@ -159,9 +159,10 @@ fn join(columns: &[Column], texts: &[String], width: Option<usize>) -> String {
     let (mut length, mut place) = (0, 0);
     for (i, (column, text)) in columns.iter().zip(texts).enumerate() {
         let taken = locale::cells(text);
-        // Where the text should begin: a right-aligned one ends at its place.
+        // Where the text should begin: a right-aligned one ends where its column
+        // does, but one that is too wide does not begin before the column.
         let start = match column.right {
-            true => (place + column.width).saturating_sub(taken),
+            true => place + column.width.saturating_sub(taken),
             false => place,
         };
         let gap = match i {

@@ -122,6 +122,21 @@ The processes with these numbers. A number on its own works too:
 .BR \-u ", " U ", " \-\-user " \fILIST\fR"
 The processes of these users, by name or number.
 .TP
+.BR \-U ", " \-\-User " \fILIST\fR"
+The same by the real user, who started the program.
+.TP
+.BR \-s ", " \-\-sid " \fILIST\fR"
+The processes of these sessions.
+.TP
+.BI "\-g " LIST
+The sessions, if the list is all numbers, and otherwise the groups.
+.TP
+.BI "\-\-group " LIST
+The processes of these groups, by name or number.
+.TP
+.BR \-G ", " \-\-Group " \fILIST\fR"
+The same by the real group.
+.TP
 .B a
 BSD style: the processes of all users that have a terminal.
 .TP
@@ -153,6 +168,17 @@ mean the terminal you are on.
 These lists add up, and
 .B \-e
 includes them all.
+.TP
+.BR \-a ", " \-d
+All processes but the leaders of sessions.
+.B \-a
+also leaves out those without a terminal.
+.TP
+.B r
+Of the chosen processes, only those that are running.
+.TP
+.BR \-N ", " \-\-deselect
+All the processes that the other options would not list.
 .
 .SS Which columns
 .TP
@@ -190,6 +216,52 @@ TIME and COMMAND.
 .TP
 .B c
 Show the name of the program instead of its command line.
+.TP
+.BR j ", " \-j
+Jobs: PPID, PID, PGID, SID, TTY, TPGID, STAT, UID, TIME and COMMAND with
+.BR j ;
+.B \-j
+adds PGID and SID to the other formats.
+.TP
+.B \-F
+Like
+.BR \-f ,
+also with SZ, RSS and PSR.
+.TP
+.B v
+Virtual memory: PID, TTY, STAT, TIME, MAJFL, TRS, DRS, RSS, %MEM and COMMAND.
+.TP
+.BR \-O ", " O " \fILIST\fR"
+PID, then your columns, then S, TTY, TIME and COMMAND.
+.TP
+.BR Z ", " \-Z ", " \-M
+Put the security label in front.
+.TP
+.B \-\-context
+PID, CONTEXT and COMMAND.
+.PP
+As in
+.BR ps ,
+a command line that makes no sense this way is read again with every dash taken
+for BSD's, if all of its short options have one. So
+.B \-aux
+means
+.BR aux ,
+and in
+.B "\-f \-o pid"
+the
+.B \-f
+draws the tree, as
+.B f
+does.
+.TP
+.B e
+Show the environment behind each command, where you may see it.
+.TP
+.B L
+List the names that
+.B \-o
+knows.
 .PP
 BSD options without
 .B u
@@ -318,8 +390,12 @@ Leave out the dashboard with the diagrams.
 .B \-\-no\-color
 Do not use colors.
 .TP
-.BR \-h ", " \-\-help
-Print a short help and exit.
+.BR \-V ", " V ", " \-\-version
+Print the version and exit.
+.TP
+.BR \-h ", " \-\-help " [\fITOPIC\fR]"
+Print a short help and exit, or the part of it about
+.BR simple ", " list ", " output ", " threads " or " misc .
 .
 .SH COLUMNS
 These names can be given to
@@ -379,6 +455,18 @@ higher ones do.
 .TP
 .B unit cgroup
 The systemd unit and the control group it belongs to.
+.TP
+.B tpgid
+The process group the terminal listens to.
+.TP
+.B maj_flt min_flt
+Page faults that had to read from the drive, and those that did not. Also as majflt and minflt.
+.TP
+.B trs drs
+Size of the program's own code and of everything else, in KiB.
+.TP
+.B label context
+What the security module of the system calls the process.
 .
 .SH OUTPUT
 .SS Into a pipe or a file
@@ -828,8 +916,10 @@ neops \-\-serve \-\-anonymous
 .SH LIMITATIONS
 Linux only. Part of
 .BR ps (1)
-is still missing, such as the job format, selecting by session or group, the
-environment and security labels;
+is still missing, such as the signal and register formats,
+.B \-c
+and
+.BR \-q ;
 .I docs/ROADMAP.md
 lists it all. User and group names come from
 .I /etc/passwd

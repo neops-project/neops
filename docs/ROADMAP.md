@@ -8,7 +8,8 @@ something central.
 
 ## What neops has today
 
-Phases 1 and 2, what people type every day and in regular use, are done.
+Phases 1 to 3, what people type every day, in regular use and now and then, are
+done.
 `tests/like_ps.rs` compares these with `ps` on the same machine.
 
 | `ps` | neops | |
@@ -29,29 +30,25 @@ Phases 1 and 2, what people type every day and in regular use, are done.
 | `w`, `-w`, `--width`, `--cols`, `--columns` | same | |
 | `-l`, `-ly`, `l` | same | |
 | `c` | same | |
+| `j`, `-j` | same | |
+| `-s`, `--sid`, `-g`, `--group`, `-G`, `--Group`, `-U`, `--User` | same | |
+| `r`, `-a`, `-d`, `-N`, `--deselect` | same | |
+| `e` | same | |
+| `-M`, `Z`, `-Z`, `--context` | same | |
+| `-F`, `v`, `-O`, `O` | same | `O` only for columns, not for sorting |
+| `L` | same idea | lists the names neops knows |
+| `-V`, `--version`, `--help` topics | same spellings | neops's own text |
+| `-aux`, `-f -o …` read again as BSD | same | |
 
 In a pipe the output matches `ps`; on a terminal neops adds a frame and bars.
 `-s` no longer stands for `--sort`.
-
-## Phase 3: now and then
-
-| # | Feature | Example | What it needs | Size |
-|--:|---|---|---|:-:|
-| 17 | Jobs format | `ps -ej`, `ps axj` | `-j`, `j`; PGID, SID, TPGID | S |
-| 18 | Sessions and groups | `ps -s 100`, `ps -G staff` | `-s`, `--sid`, `-g`, `--group`, `-G`, `--Group` | S |
-| 19 | Other selections | `ps r`, `ps -N -u root` | `r`, `-a`, `-d`, `-U`, `--User`, `-N`, `--deselect` | S |
-| 20 | Environment | `ps eww -p 1234` | `e` | S |
-| 21 | Security label | `ps -eZ` | `-M`, `Z`, `--context` | S |
-| 22 | More formats | `ps -eF`, `ps v` | `-F`, `v`, `-O`, `O` | S |
-| 23 | List the columns | `ps L` | `L` | S |
-| 24 | Version and help | `ps -V`, `ps --help all` | `-V`, `--version`, help by topic | S |
 
 ## Phase 4: rare
 
 | # | Feature | What it needs | Size |
 |--:|---|---|:-:|
 | 25 | Signal and register formats | `s`, `X`, `--signames` | M |
-| 26 | Small switches | `-q`/`--quick-pid`, `S`/`--cumulative`, `-D`, `--rows`/`--lines`, `n`, `-c` | M |
+| 26 | Small switches | `-q`/`--quick-pid`, `S`/`--cumulative`, `-D`, `--rows`/`--lines`, `n`, `-c`, `g` | M |
 | 27 | Settings from the environment | `PS_FORMAT`, `COLUMNS`, `LINES`, the personality variables | S |
 
 ## Columns for `-o`

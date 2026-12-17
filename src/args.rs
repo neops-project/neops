@@ -25,6 +25,19 @@ pub struct Options {
     pub width: Width,
     /// `c`: commands by their name, without arguments.
     pub true_names: bool,
+    /// `-j`: add the process group and session.
+    pub jobs: bool,
+    /// `-F`: add size, memory and processor.
+    pub extra: bool,
+    /// `Z`: the security label in front.
+    pub label: bool,
+    /// `e`: the environment behind each command.
+    pub environment: bool,
+    /// `L`: list the columns there are.
+    pub list_columns: bool,
+    pub version: bool,
+    /// The part of the help that was asked for, `""` for all of it.
+    pub topic: String,
     pub live: bool,
     /// Start the task manager in the live web.
     pub web: bool,
@@ -53,6 +66,13 @@ impl Default for Options {
             headers: Headers::Once,
             width: Width::Screen,
             true_names: false,
+            jobs: false,
+            extra: false,
+            label: false,
+            environment: false,
+            list_columns: false,
+            version: false,
+            topic: String::new(),
             live: false,
             web: false,
             web_check: false,
@@ -104,10 +124,34 @@ impl Options {
                 insert(&mut columns, "stat", Key::Tty);
             }
         }
+        if self.extra {
+            match format {
+                Format::Full => {
+                    insert(&mut columns, "psr", Key::C);
+                    insert(&mut columns, "rss", Key::C);
+                    insert(&mut columns, "sz", Key::C);
+                }
+                Format::Long { rss, .. } => {
+                    insert(&mut columns, "psr", Key::Wchan);
+                    if !rss {
+                        insert(&mut columns, "rss", Key::Wchan);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if self.jobs {
+            let parent = columns.iter().any(|c| c.key == Key::Ppid);
+            let after = if parent { Key::Ppid } else { Key::Pid };
+            insert(&mut columns, "sid", after);
+            insert(&mut columns, "pgid", after);
+        }
         if let Some(name) = self.thread_column {
             let lwp = name == "lwp";
             let after_parent = long || matches!(format, Format::Full | Format::BsdLong);
-            let after = if lwp && after_parent {
+            let after = if lwp && (self.jobs || format == Format::BsdJobs) {
+                Key::Sid
+            } else if lwp && after_parent {
                 Key::Ppid
             } else {
                 Key::Pid
@@ -119,6 +163,9 @@ impl Options {
                 Format::User if lwp => insert(&mut columns, "nlwp", Key::Cpu),
                 _ => {}
             }
+        }
+        if self.label {
+            columns.splice(0..0, Column::named("label"));
         }
         columns
     }
@@ -133,20 +180,9 @@ fn insert(columns: &mut Vec<Column>, name: &str, after: Key) {
 }
 
 /// Options of `ps` that neops knows about but does not have yet.
-const LATER_SHORT: &str = "jsgGadUNMZFOVqSDcn";
-const LATER_BSD: &str = "rgeZvOLjsXSnV";
-const LATER_LONG: [&str; 10] = [
-    "sid",
-    "group",
-    "Group",
-    "User",
-    "deselect",
-    "context",
-    "cumulative",
-    "rows",
-    "lines",
-    "version",
-];
+const LATER_SHORT: &str = "qSDcn";
+const LATER_BSD: &str = "gsXSn";
+const LATER_LONG: [&str; 5] = ["cumulative", "rows", "lines", "quick-pid", "signames"];
 
 fn later(option: &str) -> String {
     format!("neops does not support '{option}' yet (see docs/ROADMAP.md)")
@@ -160,9 +196,17 @@ fn items(list: &str) -> impl Iterator<Item = &str> {
 /// What is collected while reading the arguments.
 struct Parser<'a> {
     options: Options,
-    /// The users there are, by name.
+    /// The users and groups there are, by name.
     users: &'a dyn Fn(&str) -> Option<u32>,
+    groups: &'a dyn Fn(&str) -> Option<u32>,
     custom: Vec<Column>,
+    /// `-O` and `O`: columns beside the usual ones.
+    preloaded: Vec<Column>,
+    /// `O` was used, which shows the name of a program only.
+    bsd_preload: bool,
+    bsd_jobs: bool,
+    memory: bool,
+    context: bool,
     full: bool,
     user_format: bool,
     /// `-l`, `-y` and `l`.
@@ -176,6 +220,16 @@ struct Parser<'a> {
     under_processes: bool,
     /// How often `w` was given.
     wide: u8,
+}
+
+/// Users or groups from a list of names and numbers.
+fn ids(list: &str, known: &dyn Fn(&str) -> Option<u32>, missing: &str) -> Result<Vec<u32>, String> {
+    items(list)
+        .map(|item| {
+            let id = known(item).or_else(|| item.parse().ok());
+            id.ok_or_else(|| format!("{missing}: '{item}'"))
+        })
+        .collect()
 }
 
 /// Process numbers from a list.
@@ -228,11 +282,49 @@ impl Parser<'_> {
     }
 
     fn user_list(&mut self, list: &str) -> Result<(), String> {
-        for item in items(list) {
-            let uid = (self.users)(item).or_else(|| item.parse().ok());
-            let uid = uid.ok_or_else(|| format!("user name does not exist: '{item}'"))?;
-            self.options.select.users.push(uid);
+        let users = ids(list, self.users, "user name does not exist")?;
+        self.options.select.users.extend(users);
+        Ok(())
+    }
+
+    fn real_users(&mut self, list: &str) -> Result<(), String> {
+        let users = ids(list, self.users, "user name does not exist")?;
+        self.options.select.real_users.extend(users);
+        Ok(())
+    }
+
+    /// `--group` for the effective group, `-G` for the real one.
+    fn group_list(&mut self, list: &str, real: bool) -> Result<(), String> {
+        let groups = ids(list, self.groups, "group name does not exist")?;
+        let select = &mut self.options.select;
+        if real {
+            select.real_groups.extend(groups);
+        } else {
+            select.groups.extend(groups);
         }
+        Ok(())
+    }
+
+    /// `-g`: sessions if the list is all numbers, else groups.
+    fn session_or_group(&mut self, list: &str) -> Result<(), String> {
+        if items(list).all(|item| item.parse::<u32>().is_ok()) {
+            self.sessions(list)
+        } else {
+            self.group_list(list, false)
+        }
+    }
+
+    fn sessions(&mut self, list: &str) -> Result<(), String> {
+        self.options.select.sessions.extend(numbers(list)?);
+        Ok(())
+    }
+
+    /// `-O` and `O`.
+    fn preload(&mut self, list: &str) -> Result<(), String> {
+        let chosen = std::mem::take(&mut self.custom);
+        self.format(list)?;
+        self.preloaded
+            .extend(std::mem::replace(&mut self.custom, chosen));
         Ok(())
     }
 
@@ -267,6 +359,14 @@ impl Parser<'_> {
         attached: Option<&str>,
         rest: &mut VecDeque<String>,
     ) -> Result<(), String> {
+        if name == "help" {
+            self.options.help = true;
+            self.options.topic = attached
+                .map(str::to_string)
+                .or_else(|| rest.pop_front_if(|a| !a.starts_with('-')))
+                .unwrap_or_default();
+            return Ok(());
+        }
         let mut value = |what: &str| {
             attached
                 .map(str::to_string)
@@ -291,7 +391,7 @@ impl Parser<'_> {
             "no-mouse" => o.no_mouse = true,
             "compact" => o.compact = true,
             "no-color" => o.color = false,
-            "help" => o.help = true,
+
             "pid" => self.pids(&value("a list of process IDs")?)?,
             "user" => self.user_list(&value("a list of users")?)?,
             "format" => self.format(&value("a list of columns")?)?,
@@ -304,6 +404,25 @@ impl Parser<'_> {
                 let list = value("a list of terminals")?;
                 self.terminals(Some(list))?;
             }
+            "sid" => {
+                let list = value("a list of sessions")?;
+                self.sessions(&list)?;
+            }
+            "group" => {
+                let list = value("a list of groups")?;
+                self.group_list(&list, false)?;
+            }
+            "Group" => {
+                let list = value("a list of groups")?;
+                self.group_list(&list, true)?;
+            }
+            "User" => {
+                let list = value("a list of users")?;
+                self.real_users(&list)?;
+            }
+            "deselect" => o.select.negate = true,
+            "context" => self.context = true,
+            "version" => o.version = true,
             "no-headers" | "no-heading" => o.headers = Headers::Never,
             "headers" => o.headers = Headers::Repeat,
             "width" | "cols" | "columns" => {
@@ -348,17 +467,39 @@ impl Parser<'_> {
                     self.options.select.bsd |= list.is_none();
                     return self.terminals(list);
                 }
-                's' => {
-                    return Err("-s selects sessions in ps, which neops does not do yet; \
-                                to sort use --sort"
-                        .to_string())
+                'F' => {
+                    self.full = true;
+                    self.options.extra = true;
                 }
+                'j' => self.options.jobs = true,
+                'M' | 'Z' => self.options.label = true,
+                'a' => self.options.select.not_leaders_with_tty = true,
+                'd' => self.options.select.not_leaders = true,
+                'N' => self.options.select.negate = true,
+                'V' => self.options.version = true,
+                's' => return self.sessions(&value("a list of sessions")?),
+                'g' => return self.session_or_group(&value("a list of groups or sessions")?),
+                'G' => return self.group_list(&value("a list of groups")?, true),
+                'U' => return self.real_users(&value("a list of users")?),
+                'O' => return self.preload(&value("a list of columns")?),
+                // These mean the same with a dash as without.
+                'r' | 'x' | 'v' => self.bsd_flag(flag),
                 'h' => self.options.help = true,
                 _ if LATER_SHORT.contains(flag) => return Err(later(&format!("-{flag}"))),
                 _ => return Err(format!("unknown option '-{flag}'")),
             }
         }
         Ok(())
+    }
+
+    /// The BSD options that `ps` also takes after a dash.
+    fn bsd_flag(&mut self, flag: char) {
+        self.options.select.bsd = true;
+        match flag {
+            'r' => self.options.select.running = true,
+            'x' => self.options.select.any_tty = true,
+            _ => self.memory = true,
+        }
     }
 
     /// BSD options, without a dash, such as `aux`.
@@ -391,6 +532,16 @@ impl Parser<'_> {
                 'w' => self.wide = self.wide.saturating_add(1),
                 'T' => self.options.select.own_tty = true,
                 't' => return self.terminals(optional(left, rest)),
+                'r' | 'v' => self.bsd_flag(flag),
+                'j' => self.bsd_jobs = true,
+                'e' => self.options.environment = true,
+                'Z' => self.options.label = true,
+                'L' => self.options.list_columns = true,
+                'V' => self.options.version = true,
+                'O' => {
+                    self.bsd_preload = true;
+                    return self.preload(&value("a list of columns")?);
+                }
                 'p' => return self.pids(&value("a list of process IDs")?),
                 'U' => return self.user_list(&value("a list of users")?),
                 'o' => return self.format(&value("a list of columns")?),
@@ -411,7 +562,8 @@ impl Parser<'_> {
             return Err("thread flags conflict; can't use H with m or -m".into());
         }
         let numbered = self.lwp || self.spid;
-        if numbered && (self.as_processes || self.under_processes) && !self.custom.is_empty() {
+        let custom = !self.custom.is_empty() || !self.preloaded.is_empty();
+        if numbered && (self.as_processes || self.under_processes) && custom {
             return Err("-L/-T with H/m/-m and -o is nonsense".into());
         }
         let o = &mut self.options;
@@ -438,6 +590,12 @@ impl Parser<'_> {
         self.settle_threads()?;
         let o = &mut self.options;
         let conflict = "conflicting format options";
+        let select = &o.select;
+        if (select.any_user || select.any_tty)
+            && (select.not_leaders || select.not_leaders_with_tty)
+        {
+            return Err("process selection options conflict".into());
+        }
         if self.long_rss && !self.long {
             return Err("modifier -y without format -l makes no sense".into());
         }
@@ -446,18 +604,55 @@ impl Parser<'_> {
             (Width::Screen, 2..) => Width::Unlimited,
             (width, _) => width,
         };
-        // Only these two go together: `-fl`.
-        let formats = [self.user_format, self.bsd_long, self.long || self.full];
+        // Each of these chooses the columns; only `-fl` go together.
+        let formats = [
+            self.user_format,
+            self.bsd_long,
+            self.bsd_jobs,
+            self.memory,
+            self.context,
+            self.long || self.full,
+        ];
+        let chosen = formats.iter().filter(|&&chosen| chosen).count();
+        let modifiers = o.jobs || o.label;
         let changes_ps_output = o.threads != Threads::None
             || o.headers != Headers::Once
             || o.width != Width::Screen
-            || o.true_names;
-        o.format = if !self.custom.is_empty() {
-            if self.user_format || self.bsd_long || self.long {
+            || o.true_names
+            || o.environment
+            || modifiers;
+        o.format = if !self.custom.is_empty() || !self.preloaded.is_empty() {
+            if self.full
+                || self.user_format
+                || self.bsd_long
+                || self.bsd_jobs
+                || self.memory
+                || self.context
+                || self.long
+            {
                 return Err(conflict.into());
             }
-            Some(Format::Custom(self.custom))
-        } else if formats.iter().filter(|&&chosen| chosen).count() > 1 {
+            if modifiers {
+                return Err("can not use output modifiers with user-defined output".into());
+            }
+            let columns = if self.preloaded.is_empty() {
+                self.custom
+            } else {
+                // `O` shows the name of the program only.
+                let command = if self.bsd_preload { "comm" } else { "args" };
+                let named = |name| Column::named(name);
+                let mut columns: Vec<Column> = named("pid").into_iter().collect();
+                columns.extend(self.preloaded);
+                columns.extend(
+                    ["state", "tname", "time", command]
+                        .into_iter()
+                        .filter_map(named),
+                );
+                columns.extend(self.custom);
+                columns
+            };
+            Some(Format::Custom(columns))
+        } else if chosen > 1 {
             return Err(conflict.into());
         } else if self.long {
             Some(Format::Long {
@@ -470,6 +665,12 @@ impl Parser<'_> {
             Some(Format::User)
         } else if self.bsd_long {
             Some(Format::BsdLong)
+        } else if self.bsd_jobs {
+            Some(Format::BsdJobs)
+        } else if self.memory {
+            Some(Format::Memory)
+        } else if self.context {
+            Some(Format::Context)
         } else if o.select.bsd {
             Some(Format::BsdDefault)
         } else if changes_ps_output {
@@ -486,7 +687,7 @@ impl Parser<'_> {
         if (o.live || o.serve) && o.format.is_some() {
             return Err("--live, --web and --serve have their own columns".to_string());
         }
-        if o.serve && (o.select.has_lists() || !o.order.is_empty()) {
+        if o.serve && (o.select.narrowed() || !o.order.is_empty()) {
             return Err("--serve shows the whole machine".to_string());
         }
         if o.live {
@@ -502,7 +703,7 @@ impl Parser<'_> {
             };
             // Only the processes of one terminal would make a rather empty
             // screen.
-            o.select.all |= !o.select.has_lists();
+            o.select.all |= !o.select.narrowed();
         }
         Ok(self.options)
     }
@@ -512,12 +713,39 @@ impl Parser<'_> {
 pub fn parse(
     args: impl Iterator<Item = String>,
     users: &dyn Fn(&str) -> Option<u32>,
+    groups: &dyn Fn(&str) -> Option<u32>,
 ) -> Result<Options, String> {
-    let mut args: VecDeque<String> = args.collect();
+    let args: Vec<String> = args.collect();
+    match read_arguments(args.clone(), users, groups, false) {
+        // As `ps` does with what it cannot make sense of, such as `-aux` or
+        // `-f -o pid`: read it all again, taking every dash for BSD's. That
+        // fails too if any option had no dash to begin with.
+        Err(error) if !error.starts_with("neops does not support") => {
+            // `L` and `V` of BSD stand alone.
+            let again = read_arguments(args, users, groups, true).ok();
+            again.filter(|o| !o.list_columns && !o.version).ok_or(error)
+        }
+        read => read,
+    }
+}
+
+fn read_arguments(
+    args: Vec<String>,
+    users: &dyn Fn(&str) -> Option<u32>,
+    groups: &dyn Fn(&str) -> Option<u32>,
+    all_bsd: bool,
+) -> Result<Options, String> {
+    let mut args: VecDeque<String> = args.into();
     let mut parser = Parser {
         options: Options::default(),
         users,
+        groups,
         custom: Vec::new(),
+        preloaded: Vec::new(),
+        bsd_preload: false,
+        bsd_jobs: false,
+        memory: false,
+        context: false,
         full: false,
         user_format: false,
         long: false,
@@ -537,12 +765,13 @@ pub fn parse(
             };
             parser.long(name, value, &mut args)?;
         } else if let Some(flags) = arg.strip_prefix('-').filter(|f| !f.is_empty()) {
-            // `-aux` is `aux` to `ps`, unless there is a user called x.
-            if flags == "aux" && users("x").is_none() {
+            if all_bsd {
                 parser.bsd(flags, &mut args)?;
             } else {
                 parser.unix(flags, &mut args)?;
             }
+        } else if all_bsd {
+            return Err("unsupported option".into());
         } else {
             parser.bsd(&arg, &mut args)?;
         }
@@ -556,7 +785,8 @@ mod tests {
 
     fn read(line: &str) -> Result<Options, String> {
         let users = |name: &str| (name == "alice").then_some(1000);
-        parse(line.split_whitespace().map(str::to_string), &users)
+        let groups = |name: &str| (name == "staff").then_some(50);
+        parse(line.split_whitespace().map(str::to_string), &users, &groups)
     }
 
     fn headers(options: &Options) -> Vec<String> {
@@ -590,7 +820,7 @@ mod tests {
                 .map(|f| f.columns().len()),
             Some(2)
         );
-        assert_eq!(read("-ejH").unwrap_err(), later("-j"));
+        assert_eq!(read("-ec").unwrap_err(), later("-c"));
         assert_eq!(read("-eH").unwrap().tree, Tree::Indented);
         assert_eq!(read("auxf").unwrap().tree, Tree::Branches);
     }
@@ -635,6 +865,70 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_options_of_now_and_then() {
+        let o = read("-ejH").unwrap();
+        assert!(o.jobs && o.tree == Tree::Indented);
+        assert_eq!(headers(&o), ["PID", "PGID", "SID", "TTY", "TIME", "CMD"]);
+        assert_eq!(
+            headers(&read("-j -L").unwrap()),
+            ["PID", "PGID", "SID", "LWP", "TTY", "TIME", "CMD"]
+        );
+        assert_eq!(
+            headers(&read("j").unwrap()),
+            ["PPID", "PID", "PGID", "SID", "TTY", "TPGID", "STAT", "UID", "TIME", "COMMAND"]
+        );
+        assert_eq!(read("-s 1,2").unwrap().select.sessions, [1, 2]);
+        assert_eq!(read("-g 1").unwrap().select.sessions, [1]);
+        assert_eq!(read("-g staff").unwrap().select.groups, [50]);
+        assert_eq!(read("--group=staff").unwrap().select.groups, [50]);
+        assert_eq!(read("-G staff").unwrap().select.real_groups, [50]);
+        assert_eq!(read("-U alice").unwrap().select.real_users, [1000]);
+        assert!(read("r").unwrap().select.running);
+        assert!(read("-N -u alice").unwrap().select.negate);
+        assert!(read("-a").unwrap().select.not_leaders_with_tty);
+        assert!(read("-d").unwrap().select.not_leaders);
+        assert!(read("eww").unwrap().environment);
+        for line in ["-Z", "-M", "Z", "-eZ"] {
+            assert_eq!(headers(&read(line).unwrap())[0], "LABEL", "{line}");
+        }
+        assert_eq!(
+            headers(&read("-F").unwrap()),
+            ["UID", "PID", "PPID", "C", "SZ", "RSS", "PSR", "STIME", "TTY", "TIME", "CMD"]
+        );
+        assert_eq!(
+            headers(&read("-O %cpu").unwrap()),
+            ["PID", "%CPU", "S", "TTY", "TIME", "COMMAND"]
+        );
+        assert_eq!(headers(&read("v").unwrap())[4], "MAJFL");
+        assert!(read("L").unwrap().list_columns);
+        for line in ["-V", "V", "--version"] {
+            assert!(read(line).unwrap().version, "{line}");
+        }
+        assert_eq!(read("--help list").unwrap().topic, "list");
+        assert!(read("--help").unwrap().help);
+    }
+
+    #[test]
+    fn reads_it_all_again_as_bsd_when_it_makes_no_sense() {
+        let o = read("-aux").unwrap();
+        assert!(o.select.any_user && o.select.any_tty);
+        assert_eq!(headers(&o)[0], "USER");
+        // `-ef` beside columns of one's own is `e` and `f` to `ps`.
+        let o = read("-ef -o pid").unwrap();
+        assert!(o.environment && o.tree == Tree::Branches && !o.select.all);
+        // Not where something had no dash to begin with.
+        assert!(read("-f o pid").is_err());
+    }
+
+    #[test]
+    fn takes_f_beside_own_columns_for_the_tree() {
+        for line in ["-f -o pid", "-fO %cpu", "--context -f"] {
+            assert_eq!(read(line).unwrap().tree, Tree::Branches, "{line}");
+        }
+        assert_eq!(read("-ef").unwrap().tree, Tree::None);
+    }
+
+    #[test]
     fn refuses_what_it_cannot_do() {
         for line in [
             "-p",
@@ -647,6 +941,17 @@ mod tests {
             "--bogus",
             "bogus",
             "-s cpu",
+            "-s 0",
+            "-G nobody-here",
+            "-U nobody-here",
+            "a -d",
+            "x -a",
+            "-o pid -j",
+            "-o pid Z",
+            "-o pid -F",
+            "v -f",
+            "j u",
+            "-O pid u",
             "--anonymous",
             "--live --anonymous",
             "--live -o pid",
