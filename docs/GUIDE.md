@@ -24,6 +24,7 @@ for a reference in the terminal, the [man page](../man/neops.1).
 | `--web`             | like `--live`, starting in the live web  |
 | `--web-check`       | try what the live web can watch          |
 | `--serve`           | the machine as a 3D city in a browser    |
+| `--anonymous`       | with `--serve`: hide personal details    |
 | `--port PORT`       | port for `--serve` (default 7420)        |
 | `--no-mouse`        | leave the mouse to the terminal          |
 | `--compact`         | leave out the dashboard                  |
@@ -233,6 +234,15 @@ The server keeps the last 15 minutes (at most 96 MB) in memory, and nothing on
 disk. Files, threads and command lines of processes can only be read for the
 present, not for the past.
 
+### Anonymous mode
+
+`neops --serve --anonymous` hides what tells who and where, before it leaves the
+server: user and computer names, addresses, file paths outside the system's own
+folders, command arguments, variable values and kernel messages. The same thing
+keeps the same made-up name (`address-3`, `hidden-7.pdf`) while neops runs, so
+the city still tells them apart. Names of programs, threads, services and
+devices stay; see the [man page](../man/neops.1) for the exact list.
+
 ### Learning with it
 
 `? learn` in the header, or the key `L`, opens a guide beside the city:
@@ -374,7 +384,7 @@ frame or totals.
 - `src/live/web/`: the live web
 - `src/watch/`: what the live web and the city watch
 - `src/serve/`: the web server, with the page in `assets/`; `assets/layout.js`
-  arranges the panels
+  arranges the panels, `anon.rs` is the anonymous mode
 - `src/memory.rs`: physical memory and address spaces
 - `src/sockets.rs`, `src/files.rs`, `src/services.rs`: network sockets, open
   files and control groups

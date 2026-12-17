@@ -2,7 +2,8 @@
 
 use std::fs;
 
-use super::json;
+use super::inspect::comm;
+use super::{anon, json};
 use crate::process::{self, read_lossy, sanitize, Process, TICKS_PER_SECOND};
 use crate::{files, sockets};
 
@@ -116,7 +117,10 @@ pub fn read(name: &str, pids: &[u32]) -> String {
             ("state", json::string(&p.state.to_string())),
             ("memory", p.rss_kib.to_string()),
             ("seconds", p.cpu_seconds.to_string()),
-            ("command", json::string(&p.command)),
+            (
+                "command",
+                json::string(&anon::command(&p.command, &comm(p.pid))),
+            ),
             ("age", json::number(age.max(0.0))),
             ("program", json::string(&link(p.pid, "exe"))),
             ("folder", json::string(&link(p.pid, "cwd"))),

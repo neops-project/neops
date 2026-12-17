@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 
 use super::inspect::{comm, Sockets};
-use super::json;
+use super::{anon, json};
 use crate::process::{self, read_lossy, sanitize, Process};
 use crate::sockets;
 use crate::watch::netlink;
@@ -25,7 +25,7 @@ fn member(p: &Process, depth: usize) -> String {
         p.rss_kib.to_string(),
         json::number(p.cpu_seconds as f64),
         depth.to_string(),
-        json::string(&p.command),
+        json::string(&anon::command(&p.command, &comm(p.pid))),
     ])
 }
 

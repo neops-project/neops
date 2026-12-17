@@ -73,8 +73,9 @@ Installed there, `sudo neops` works too. To remove it, delete those two files.
 ## The city
 
 ```bash
-neops --serve           # your own programs in full, others from outside
-sudo neops --serve      # everything
+neops --serve               # your own programs in full, others from outside
+sudo neops --serve          # everything
+neops --serve --anonymous   # names, addresses and paths hidden
 ```
 
 Open the address it prints. A building is a program, its height the memory it
@@ -125,6 +126,19 @@ The page shows command lines, file names and connections, so:
 **Do not share the address, or screenshots you would not want others to read.**
 From another device, use a tunnel: `ssh -L 7420:127.0.0.1:7420 user@machine`.
 
+### Anonymous mode
+
+To show the city to others, in a talk or a screenshot, start it anonymously:
+
+```bash
+neops --serve --anonymous
+```
+
+User and computer names, network addresses, personal file paths, command
+arguments, variable values and kernel messages are hidden before they reach the
+browser. Names of programs, threads and devices stay, so still look before you
+share.
+
 ## Options
 
 | Option | Meaning |
@@ -136,6 +150,7 @@ From another device, use a tunnel: `ssh -L 7420:127.0.0.1:7420 user@machine`.
 | `--web` | task manager, starting in the live web |
 | `--web-check` | test what can be watched on this machine |
 | `--serve` | the 3D city |
+| `--anonymous` | with `--serve`: hide names, addresses, paths and arguments |
 | `--port PORT` | port for `--serve` (default 7420) |
 | `--no-mouse` | leave the mouse to the terminal |
 | `--compact` | no dashboard |

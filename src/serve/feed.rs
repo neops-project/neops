@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use super::hardware::Hardware;
 use super::history::Point;
-use super::json;
+use super::{anon, json};
 use crate::services;
 use crate::system::{self, IoCounters, Monitor};
 use crate::watch::collect::KERNEL;
@@ -71,7 +71,8 @@ impl Feed {
         let mut pids: Vec<u32> = self
             .programs
             .iter()
-            .filter(|(_, (name, _))| name == program)
+            // The page only knows the names as they are shown.
+            .filter(|(_, (name, _))| anon::text(name) == program)
             .map(|(&pid, _)| pid)
             .collect();
         pids.sort_unstable();
@@ -338,6 +339,16 @@ impl Feed {
                     ("kernel", String::new())
                 } else {
                     let service = unit.as_deref().map(services::name).unwrap_or_default();
+                    // What follows an @ is chosen by whoever set the service
+                    // up, such as the name of a network.
+                    let service = match service.split_once('@') {
+                        Some((kind, chosen))
+                            if anon::active() && chosen.parse::<u32>().is_err() =>
+                        {
+                            kind.to_string()
+                        }
+                        _ => service,
+                    };
                     (district(unit.as_deref()), service)
                 };
                 json::object(&[

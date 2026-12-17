@@ -23,6 +23,7 @@ neops \- a modern ps: process list, task manager and a live 3D view of the syste
 .B neops \-\-serve
 .RB [ \-\-port
 .IR PORT ]
+.RB [ \-\-anonymous ]
 .br
 .B neops \-\-web\-check
 .br
@@ -100,6 +101,12 @@ and exit. Useful with
 Serve the city to a web browser. Prints the address to open and runs until
 interrupted with Ctrl+C. See
 .BR "THE CITY" .
+.TP
+.B \-\-anonymous
+With
+.BR \-\-serve :
+hide what tells who uses the computer and where it is. See
+.BR "ANONYMOUS MODE" .
 .TP
 .BI "\-\-port " PORT
 The port for
@@ -407,6 +414,36 @@ ssh \-L 7420:127.0.0.1:7420 user@machine
 .EE
 .RE
 .
+.SH ANONYMOUS MODE
+.B neops \-\-serve \-\-anonymous
+is for showing the city to others, such as in a talk or a screenshot. The real
+values never leave the server.
+.IP \(bu 2
+Names of users and of the computer become
+.B user
+and
+.BR computer .
+.IP \(bu 2
+Network and hardware addresses and e\-mail addresses get made\-up names, such
+as
+.B address\-3
+or
+.BR lan\-1 .
+Addresses of the computer to itself stay.
+.IP \(bu 2
+Files outside the system's own folders keep only their top folder and, if
+common, their ending, such as
+.IR /home/user/hidden\-7.pdf .
+.IP \(bu 2
+Commands lose their arguments, environment variables their values, and kernel
+messages their text. Command lines of the tutorial's own exercises stay, so that
+it keeps working.
+.PP
+.B This is not a guarantee.
+Names of programs, threads, services, devices and functions stay, as do port
+numbers, sizes and times. A name that neops cannot know is personal, such as a
+program called after a client, is shown. Look at what you are about to share.
+.
 .SH ENVIRONMENT
 .TP
 .B NO_COLOR
@@ -471,6 +508,14 @@ The city with everything visible, on another port:
 .RS
 .EX
 sudo neops \-\-serve \-\-port 8000
+.EE
+.RE
+.PP
+The city for a talk or a screenshot, with personal details hidden:
+.PP
+.RS
+.EX
+neops \-\-serve \-\-anonymous
 .EE
 .RE
 .

@@ -5,13 +5,42 @@
 use std::fs;
 
 use super::inspect::Sockets;
-use super::json;
+use super::{anon, json};
 use crate::process::{self, field, read_lossy, sanitize};
 
 /// The programs the exercises use.
 const PRACTICE: [&str; 6] = ["sleep", "yes", "cat", "tail", "python3", "flock"];
 const PROCESSES: usize = 60;
 const DESCRIPTORS: usize = 8;
+
+/// The command lines the lessons ask for, as their processes have them. The
+/// tutorial has to recognise them, so anonymous mode leaves exactly these.
+const LESSON_LINES: [&str; 11] = [
+    "sleep 1234",
+    "sleep 999",
+    "sleep 4321",
+    "sleep 60",
+    "tail -f /etc/hostname",
+    "python3 -m http.server 8765 --bind 127.0.0.1",
+    "python3 -c import threading, time; [threading.Thread(target=time.sleep, args=(1234,), daemon=True).start() for _ in range(4)]; time.sleep(1234)",
+    DEADLOCK,
+    "python3 -c import mmap, time; a = mmap.mmap(-1, 200_000_000, flags=mmap.MAP_PRIVATE); time.sleep(20); a.write(b\"x\" * 200_000_000); time.sleep(1234)",
+    "python3 -c import time; time.sleep(8); a = b\"x\" * 100_000_000; time.sleep(1234)",
+    "python3 -c import os, time; os.fork() or os._exit(0); time.sleep(1234)",
+];
+const DEADLOCK: &str = "python3 -c from threading import Thread, Lock; from time import sleep; a, b = Lock(), Lock(); go = lambda x, y: (x.acquire(), sleep(1), y.acquire()); ts = [Thread(target=go, args=p, daemon=True) for p in ((a, b), (b, a))]; [t.start() for t in ts]; [t.join() for t in ts]";
+
+fn of_a_lesson(command: &str) -> bool {
+    let command = command.trim();
+    // The lock lies wherever the system keeps such files.
+    let locking = command.strip_prefix("flock ").is_some_and(|rest| {
+        ["sleep 60", "echo my turn"].iter().any(|then| {
+            rest.strip_suffix(then)
+                .is_some_and(|lock| lock.ends_with("/neops-lesson.lock "))
+        })
+    });
+    locking || LESSON_LINES.contains(&command)
+}
 
 fn text(path: &str) -> String {
     sanitize(read_lossy(path).unwrap_or_default().trim())
@@ -61,7 +90,10 @@ fn machine(user: &str) -> String {
     });
     let program = fs::read_link("/proc/self/exe")
         .map(|p| sanitize(&p.to_string_lossy()))
-        .unwrap_or_else(|_| "neops".to_string());
+        .ok()
+        // Where it lies tells about the user.
+        .filter(|_| !anon::active())
+        .unwrap_or_else(|| "neops".to_string());
     json::object(&[
         ("kernel", json::string(&text("/proc/sys/kernel/osrelease"))),
         ("host", json::string(&text("/proc/sys/kernel/hostname"))),
@@ -114,6 +146,12 @@ fn practice(pid: u32, uid: u32, sockets: &Sockets) -> Option<String> {
     let parent = number("PPid");
     let command = read_lossy(&format!("/proc/{pid}/cmdline")).unwrap_or_default();
     let command = sanitize(&command.replace('\0', " "));
+    // Lines of the lessons are known and may be shown.
+    let command = if of_a_lesson(&command) {
+        command
+    } else {
+        anon::command(&command, &name).into_owned()
+    };
 
     let mut open: Vec<u64> = fs::read_dir(format!("/proc/{pid}/fd"))
         .into_iter()
@@ -189,6 +227,24 @@ pub fn read(uid: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Otherwise the tutorial stops recognising them in anonymous mode.
+    #[test]
+    fn knows_the_lines_of_the_lessons() {
+        let lessons = include_str!("assets/lessons.js").replace("\\\"", "\"");
+        for line in LESSON_LINES {
+            let wanted = line.strip_prefix("python3 -c ").unwrap_or(line);
+            assert!(lessons.contains(wanted), "{wanted}");
+            assert!(of_a_lesson(line));
+        }
+        assert!(of_a_lesson(
+            "flock /run/user/1000/neops-lesson.lock sleep 60 "
+        ));
+        assert!(!of_a_lesson("flock /home/x/secret.lock sleep 60"));
+        assert!(!of_a_lesson(
+            "python3 -c for i in range(4): login('hunter2')"
+        ));
+    }
     use std::process::Command;
 
     #[test]

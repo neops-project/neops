@@ -2,6 +2,7 @@
 //! computer, and its readings are only given to who has the key from the
 //! terminal. It cannot change anything.
 
+mod anon;
 mod calls;
 mod detail;
 mod feed;
@@ -259,6 +260,7 @@ fn greeting(root: bool, uid: u32, sources: &kernel::Kernel) -> String {
         .map(|(id, name)| json::list([id.to_string(), json::string(name)]));
     json::object(&[
         ("root", root.to_string()),
+        ("anonymous", anon::active().to_string()),
         ("uid", uid.to_string()),
         ("users", json::list(users)),
         ("files", status(&sources.files)),
@@ -267,7 +269,11 @@ fn greeting(root: bool, uid: u32, sources: &kernel::Kernel) -> String {
 }
 
 /// Serves until interrupted.
-pub fn run(port: u16) -> io::Result<()> {
+pub fn run(port: u16, anonymous: bool) -> io::Result<()> {
+    // Before anything is read that will be shown.
+    if anonymous {
+        anon::enable(person());
+    }
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|e| {
         io::Error::new(
             e.kind(),
@@ -317,8 +323,15 @@ pub fn run(port: u16) -> io::Result<()> {
     } else {
         let name = process::user_names().remove(&uid);
         let name = name.unwrap_or_else(|| uid.to_string());
+        // The terminal may be shared as well.
+        let name = anon::text(&name);
         println!("User mode ({name}): your programs are shown in full, others only from outside.");
         println!("Start neops with sudo for root mode.");
+    }
+    if anon::active() {
+        println!("Anonymous mode: names of users and the computer, addresses, personal file");
+        println!("paths, command arguments, variable values and kernel messages are hidden.");
+        println!("Program names stay visible: look before you share.");
     }
     println!("\nOnly this computer can reach it. Press Ctrl-C to stop.");
 

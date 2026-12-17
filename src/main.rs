@@ -40,6 +40,8 @@ Options:
       --web            like --live, starting in the live web (sudo shows more)
       --web-check      try what the live web can watch and print the result
       --serve          show the machine as a 3D city in a web browser
+      --anonymous      with --serve: hide user names, addresses, file paths
+                       and command arguments, for showing it to others
       --port <PORT>    port for --serve (default 7420)
       --no-mouse       leave the mouse to the terminal in --live
       --compact        leave out the dashboard with the diagrams
@@ -64,6 +66,8 @@ struct Options {
     web_check: bool,
     /// Serve the city to a browser.
     serve: bool,
+    /// Hide what tells who and where from the city.
+    anonymous: bool,
     port: u16,
     no_mouse: bool,
     compact: bool,
@@ -92,6 +96,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Options, String>
         web: false,
         web_check: false,
         serve: false,
+        anonymous: false,
         port: serve::DEFAULT_PORT,
         no_mouse: false,
         compact: false,
@@ -114,6 +119,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Options, String>
             "--web" => (options.live, options.web) = (true, true),
             "--web-check" => options.web_check = true,
             "--serve" => options.serve = true,
+            "--anonymous" => options.anonymous = true,
             "--port" => {
                 let port = args.next().and_then(|p| p.parse().ok()).filter(|&p| p > 0);
                 options.port = port.ok_or("--port needs a number from 1 to 65535")?;
@@ -124,6 +130,10 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Options, String>
             "-h" | "--help" => options.help = true,
             other => return Err(format!("unknown option '{other}'")),
         }
+    }
+    // Better to stop than to let someone believe that names are hidden.
+    if options.anonymous && !options.serve {
+        return Err("--anonymous only works with --serve".to_string());
     }
     // Only the processes of one terminal would make a rather empty screen.
     options.all |= options.live;
@@ -232,7 +242,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let result = if options.serve {
-        serve::run(options.port)
+        serve::run(options.port, options.anonymous)
     } else if options.live {
         live::run(options)
     } else {
@@ -259,6 +269,14 @@ mod tests {
         text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
             .filter(|word| word.len() > 1 && word.starts_with('-'))
             .collect()
+    }
+
+    #[test]
+    fn anonymous_needs_serve() {
+        let parse = |args: &[&str]| parse_args(args.iter().map(|a| a.to_string()));
+        assert!(parse(&["--serve", "--anonymous"]).is_ok_and(|o| o.anonymous));
+        assert!(parse(&["--anonymous"]).is_err());
+        assert!(parse(&["--live", "--anonymous"]).is_err());
     }
 
     /// The man page must not fall behind the program.

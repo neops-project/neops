@@ -81,6 +81,7 @@ function connect() {
     const hello = JSON.parse(message.data);
     app.uid = hello.uid;
     app.users = new Map(hello.users);
+    $('anonymous').hidden = !hello.anonymous;
     setMode(hello.root ? 'root' : 'user');
     showMode();
     status('files-status', 'file access', hello.files);

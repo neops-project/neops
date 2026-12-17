@@ -6,7 +6,9 @@ use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read};
 use std::os::unix::fs::OpenOptionsExt;
 
-use super::json;
+use super::{anon, json};
+
+const HIDDEN: &str = "hidden in anonymous mode";
 use crate::process::sanitize;
 
 /// Messages kept; the newest ones.
@@ -90,7 +92,9 @@ impl KernelLog {
                 line.number.to_string(),
                 line.level.to_string(),
                 line.at.to_string(),
-                json::string(&line.text),
+                // Messages of the kernel can name anything: devices and their serial
+                // numbers, networks, files.
+                json::string(if anon::active() { HIDDEN } else { &line.text }),
             ])
         }))
     }

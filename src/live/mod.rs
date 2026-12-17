@@ -1443,6 +1443,7 @@ mod tests {
             web: false,
             web_check: false,
             serve: false,
+            anonymous: false,
             port: 0,
         };
         let mut app = App::new(options, Sampler::new().unwrap());

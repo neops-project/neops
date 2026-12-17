@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fs;
 
 use super::inspect::comm;
-use super::json;
+use super::{anon, json};
 use crate::process::{self, field, read_lossy, sanitize, TICKS_PER_SECOND};
 
 /// The special rights in the order of their bits, from `capabilities(7)`.
@@ -127,6 +127,10 @@ fn environment(pid: u32) -> Option<Vec<(String, String)>> {
 
 /// The value of one variable, for when the user asks to see it.
 pub fn variable(pid: u32, name: &str) -> String {
+    // Values often are passwords and keys: not even read.
+    if anon::active() {
+        return json::object(&[("value", json::string("hidden in anonymous mode"))]);
+    }
     let found = environment(pid)
         .into_iter()
         .flatten()

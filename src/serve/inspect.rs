@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::fs;
 
-use super::{calls, json};
+use super::{anon, calls, json};
 use crate::process::{self, read_lossy, sanitize, TICKS_PER_SECOND};
 use crate::sockets;
 
@@ -38,7 +38,7 @@ impl Sockets {
             };
             let text = words.get(7).map_or_else(
                 || "another program".to_string(),
-                |path| format!("socket {}", sanitize(path)),
+                |path| format!("socket {}", anon::relative(sanitize(path))),
             );
             found.insert(inode, ("local", text));
         }
@@ -276,7 +276,7 @@ pub fn read(pid: u32) -> Option<Vec<(&'static str, String)>> {
             child.to_string(),
             json::string(&comm(child)),
             json::number(age.max(0.0)),
-            json::string(&c.command),
+            json::string(&anon::command(&c.command, &comm(child))),
         ]))
     }));
 
@@ -304,7 +304,10 @@ pub fn read(pid: u32) -> Option<Vec<(&'static str, String)>> {
         ("pid", pid.to_string()),
         ("started", p.start_time.to_string()),
         ("name", json::string(&comm(pid))),
-        ("command", json::string(&p.command)),
+        (
+            "command",
+            json::string(&anon::command(&p.command, &comm(pid))),
+        ),
         ("exe", json::string(&link(pid, "exe"))),
         ("cwd", json::string(&link(pid, "cwd"))),
         ("user", json::string(&user)),

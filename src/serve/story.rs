@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use super::inspect::Sockets;
 use super::relations::Moved;
+use super::{anon, inspect::Sockets};
 use super::{calls, json};
 use crate::process::{field, read_lossy, sanitize};
 
@@ -418,7 +418,7 @@ fn follow(
             match line {
                 Line::Lost(count) => log.missed += count,
                 Line::Name(thread, name) => {
-                    names.insert(thread, name);
+                    names.insert(thread, anon::relative(name));
                 }
                 Line::Enter(thread, number, arguments) => {
                     if !belongs(pid, thread, &mut known) {

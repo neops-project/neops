@@ -1,7 +1,11 @@
 //! Just enough JSON to send readings to the browser.
 
-/// A string with everything escaped that JSON does not allow in one.
+use super::anon;
+
+/// A string with everything escaped that JSON does not allow in one. All text
+/// for the page passes here, which is where anonymous mode takes effect.
 pub fn string(text: &str) -> String {
+    let text = anon::text(text);
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     for c in text.chars() {
