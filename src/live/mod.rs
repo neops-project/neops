@@ -26,6 +26,7 @@ use crate::display::{self, format_uptime, program_name};
 use crate::process::{self, Process};
 use crate::services;
 use crate::sockets::Owner;
+use crate::table::Tree;
 use crate::ui::{self, span, Line};
 use crate::{dashboard, Options, Sort};
 
@@ -333,7 +334,7 @@ impl App {
     /// The details of a process, as a page to go to.
     fn details_of(&mut self, pid: u32) -> Page {
         // It may run on another terminal.
-        self.options.all = true;
+        self.options.select.all = true;
         Page::List(ListPage {
             cursor: Cursor::on(pid),
             detail: true,
@@ -686,10 +687,11 @@ impl App {
     fn draw_list(&mut self, mut list: ListPage, columns: usize, rows: usize) -> Screen {
         let all = &self.sampler.processes;
         let mut processes = all.clone();
-        crate::select(&mut processes, self.options.all);
-        filter(&mut processes, &self.users, &list.search, self.options.tree);
-        crate::sort(&mut processes, self.options.sort());
-        let view = display::list(&processes, &self.users, self.options.tree, Some(columns));
+        self.options.select.apply(&mut processes);
+        let tree = self.options.tree != Tree::None;
+        filter(&mut processes, &self.users, &list.search, tree);
+        crate::sort(&mut processes, self.options.sorting());
+        let view = display::list(&processes, &self.users, tree, Some(columns));
         let selected = list.cursor.locate(&view.pids);
         // The footer takes one line besides the head of the list.
         let fixed = view.head.len() + 1;
@@ -1209,11 +1211,14 @@ impl App {
                         None
                     }
                     Key::Char('t') => {
-                        self.options.tree = !self.options.tree;
+                        self.options.tree = match self.options.tree {
+                            Tree::None => Tree::Branches,
+                            _ => Tree::None,
+                        };
                         None
                     }
                     Key::Char('a') => {
-                        self.options.all = !self.options.all;
+                        self.options.select.all = !self.options.select.all;
                         None
                     }
                     Key::Char('d') => {
@@ -1431,21 +1436,14 @@ mod tests {
     }
 
     fn app() -> App {
-        let options = Options {
-            all: true,
-            sort: None,
-            tree: false,
+        let mut options = Options {
             live: true,
             no_mouse: true,
-            compact: false,
             color: false,
-            help: false,
-            web: false,
-            web_check: false,
-            serve: false,
-            anonymous: false,
             port: 0,
+            ..Options::default()
         };
+        options.select.all = true;
         let mut app = App::new(options, Sampler::new().unwrap());
         app.draw(120, 36);
         app

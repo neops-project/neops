@@ -1,7 +1,9 @@
 //! neops: a small, modern take on `ps`.
 
 mod actions;
+mod args;
 mod canvas;
+mod columns;
 mod dashboard;
 mod detail;
 mod display;
@@ -9,10 +11,12 @@ mod files;
 mod live;
 mod memory;
 mod process;
+mod select;
 mod serve;
 mod services;
 mod sockets;
 mod system;
+mod table;
 mod tree;
 mod ui;
 mod watch;
@@ -22,7 +26,10 @@ use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
 use std::time::Duration;
 
+pub use args::Options;
+use columns::Format;
 use process::Process;
+use table::Tree;
 
 const HELP: &str = "\
 neops - a modern ps
@@ -30,11 +37,26 @@ neops - a modern ps
 Usage: neops [OPTIONS]
 
 Without options, shows your processes on the current terminal (like ps).
+Options can be written as for ps: -ef, aux, --pid=1.
 
-Options:
-  -e, -A, --all        show all processes
-  -s, --sort <KEY>     sort by pid (default), cpu or mem
-      --tree, --forest show the process tree
+Which processes:
+  -e, -A, --all        all processes
+  -p, --pid <LIST>     these process IDs; a bare number works too
+  -u, --user <LIST>    the processes of these users
+  a  x                 BSD style: of all users; also without a terminal
+
+Which columns:
+  -f                   full: user, parent, start, command
+  u                    BSD style: user, processor, memory, state (ps aux)
+  -o, --format <LIST>  columns of your choice, such as pid,%mem,comm=NAME
+
+Order and tree:
+      --sort <LIST>    by columns, such as -%mem,pid; cpu and mem put the
+                       biggest first
+      --tree, --forest show the process tree; f does the same
+  -H                   indent children under their parents
+
+Other ways to look:
       --live           interactive task manager; starts with all processes,
                        press ? for its keys and q to quit
       --web            like --live, starting in the live web (sudo shows more)
@@ -49,95 +71,10 @@ Options:
   -h, --help           show this help";
 
 #[derive(Debug, PartialEq, Clone, Copy)]
-enum Sort {
+pub enum Sort {
     Pid,
     Cpu,
     Memory,
-}
-
-struct Options {
-    all: bool,
-    /// `None` if the user did not choose an order.
-    sort: Option<Sort>,
-    tree: bool,
-    live: bool,
-    /// Start the task manager in the live web.
-    web: bool,
-    web_check: bool,
-    /// Serve the city to a browser.
-    serve: bool,
-    /// Hide what tells who and where from the city.
-    anonymous: bool,
-    port: u16,
-    no_mouse: bool,
-    compact: bool,
-    color: bool,
-    help: bool,
-}
-
-impl Options {
-    fn sort(&self) -> Sort {
-        // A live table is most useful with the busiest processes on top.
-        let default = if self.live && !self.tree {
-            Sort::Cpu
-        } else {
-            Sort::Pid
-        };
-        self.sort.unwrap_or(default)
-    }
-}
-
-fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
-    let mut options = Options {
-        all: false,
-        sort: None,
-        tree: false,
-        live: false,
-        web: false,
-        web_check: false,
-        serve: false,
-        anonymous: false,
-        port: serve::DEFAULT_PORT,
-        no_mouse: false,
-        compact: false,
-        color: true,
-        help: false,
-    };
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "-e" | "-A" | "--all" => options.all = true,
-            "-s" | "--sort" => {
-                options.sort = match args.next().as_deref() {
-                    Some("pid") => Some(Sort::Pid),
-                    Some("cpu") => Some(Sort::Cpu),
-                    Some("mem") => Some(Sort::Memory),
-                    _ => return Err("--sort needs one of: pid, cpu, mem".to_string()),
-                }
-            }
-            "--tree" | "--forest" => options.tree = true,
-            "--live" => options.live = true,
-            "--web" => (options.live, options.web) = (true, true),
-            "--web-check" => options.web_check = true,
-            "--serve" => options.serve = true,
-            "--anonymous" => options.anonymous = true,
-            "--port" => {
-                let port = args.next().and_then(|p| p.parse().ok()).filter(|&p| p > 0);
-                options.port = port.ok_or("--port needs a number from 1 to 65535")?;
-            }
-            "--no-mouse" => options.no_mouse = true,
-            "--compact" => options.compact = true,
-            "--no-color" => options.color = false,
-            "-h" | "--help" => options.help = true,
-            other => return Err(format!("unknown option '{other}'")),
-        }
-    }
-    // Better to stop than to let someone believe that names are hidden.
-    if options.anonymous && !options.serve {
-        return Err("--anonymous only works with --serve".to_string());
-    }
-    // Only the processes of one terminal would make a rather empty screen.
-    options.all |= options.live;
-    Ok(options)
 }
 
 /// Asks the kernel for the size (columns, rows) of the terminal on standard
@@ -162,22 +99,6 @@ fn terminal_size() -> Option<(usize, usize)> {
     (result == 0 && size.columns > 0).then_some((size.columns as usize, size.rows as usize))
 }
 
-/// Unless `all` is set, keeps what plain `ps` would show: processes of the same
-/// user on the same terminal as us.
-fn select(processes: &mut Vec<Process>, all: bool) {
-    if all {
-        return;
-    }
-    let own_pid = std::process::id();
-    let own = processes
-        .iter()
-        .find(|p| p.pid == own_pid)
-        .map(|p| (p.uid, p.tty_nr));
-    if let Some((uid, tty_nr)) = own {
-        processes.retain(|p| p.uid == uid && p.tty_nr == tty_nr);
-    }
-}
-
 fn sort(processes: &mut [Process], by: Sort) {
     processes.sort_by(|a, b| match by {
         Sort::Pid => a.pid.cmp(&b.pid),
@@ -186,16 +107,49 @@ fn sort(processes: &mut [Process], by: Sort) {
     });
 }
 
-fn run(options: &Options, out: &mut impl Write) -> io::Result<()> {
+/// The processes as a tree, in the order and with the drawing of `ps`.
+fn rows(processes: &[Process], tree: Tree) -> Vec<table::Row<'_>> {
+    if tree == Tree::None {
+        return processes.iter().map(|p| (String::new(), p)).collect();
+    }
+    // `ps` lists separate trees from the last to the first.
+    let mut trees: Vec<Vec<table::Row>> = Vec::new();
+    // Under process 1, `--forest` draws no branch.
+    let mut below_first = false;
+    for (path, p) in tree::walk(processes) {
+        if path.is_empty() {
+            below_first = p.pid == 1;
+            trees.push(Vec::new());
+        }
+        let skipped = usize::from(below_first && tree == Tree::Branches);
+        let branch = match (tree, path.get(skipped..).and_then(<[bool]>::split_last)) {
+            (Tree::Indented, _) => "  ".repeat(path.len()),
+            (_, None) => String::new(),
+            (_, Some((_, above))) => {
+                let rails = above.iter().map(|&last| if last { "    " } else { " |  " });
+                rails.chain([" \\_ "]).collect()
+            }
+        };
+        if let Some(rows) = trees.last_mut() {
+            rows.push((branch, p));
+        }
+    }
+    trees.into_iter().rev().flatten().collect()
+}
+
+/// Lists the processes once. `false` if there was none to list.
+fn run(options: &Options, out: &mut impl Write) -> io::Result<bool> {
     let is_terminal = io::stdout().is_terminal();
     let color = options.color && is_terminal && env::var_os("NO_COLOR").is_none();
     let width = terminal_size()
         .filter(|_| is_terminal)
         .map(|(columns, _)| columns);
+    // On a terminal without a choice of columns, neops has its own view.
+    let own_view = width.filter(|_| options.format.is_none());
 
-    // The diagrams are for people, so they are left out of pipes.
-    let mut monitor = width
-        .filter(|_| !options.compact)
+    // The diagrams are for looking around, not for looking something up.
+    let mut monitor = own_view
+        .filter(|_| !options.compact && !options.select.has_lists())
         .map(|columns| (columns, system::Monitor::new()));
     if monitor.is_some() {
         // CPU usage is measured between two readings.
@@ -209,23 +163,45 @@ fn run(options: &Options, out: &mut impl Write) -> io::Result<()> {
         }
         None => Vec::new(),
     };
-    select(&mut processes, options.all);
-    sort(&mut processes, options.sort());
+    options.select.apply(&mut processes);
+    let users = process::user_names();
+    let context = columns::Context::new(users.clone());
+    let in_tree = options.tree != Tree::None && own_view.is_none();
+    columns::sort(&mut processes, &options.order, in_tree, &context);
 
-    let view = display::list(&processes, &process::user_names(), options.tree, width);
-    lines.extend(view.head);
-    lines.extend(view.body);
-    if width.is_some() {
-        lines.push(display::footer(&processes, None, view.width));
+    match own_view {
+        Some(columns) => {
+            let tree = options.tree != Tree::None;
+            let view = display::list(&processes, &users, tree, Some(columns));
+            lines.extend(view.head);
+            lines.extend(view.body);
+            lines.push(display::footer(&processes, None, view.width));
+        }
+        None => {
+            let columns = options.format.clone().unwrap_or(Format::Default).columns();
+            let rows = rows(&processes, options.tree);
+            match width {
+                Some(total) => lines = table::colored(&columns, &rows, &context, total),
+                None => {
+                    for line in table::plain(&columns, &rows, &context) {
+                        writeln!(out, "{line}")?;
+                    }
+                }
+            }
+        }
     }
     for line in &lines {
         writeln!(out, "{}", ui::paint(line, color))?;
     }
-    Ok(())
+    Ok(!processes.is_empty())
 }
 
 fn main() -> ExitCode {
-    let options = match parse_args(env::args().skip(1)) {
+    let users = |name: &str| {
+        let found = process::user_names().into_iter().find(|u| u.1 == name);
+        found.map(|u| u.0)
+    };
+    let options = match args::parse(env::args().skip(1), &users) {
         Ok(options) => options,
         Err(message) => {
             eprintln!("neops: {message}\n\n{HELP}");
@@ -242,15 +218,17 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let result = if options.serve {
-        serve::run(options.port, options.anonymous)
+        serve::run(options.port, options.anonymous).map(|()| true)
     } else if options.live {
-        live::run(options)
+        live::run(options).map(|()| true)
     } else {
         let mut out = io::BufWriter::new(io::stdout().lock());
-        run(&options, &mut out).and_then(|()| out.flush())
+        run(&options, &mut out).and_then(|found| out.flush().map(|()| found))
     };
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(true) => ExitCode::SUCCESS,
+        // As with `ps`: nothing matched.
+        Ok(false) => ExitCode::from(1),
         // The reader went away, e.g. `neops -e | head`.
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(e) => {
@@ -269,14 +247,6 @@ mod tests {
         text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
             .filter(|word| word.len() > 1 && word.starts_with('-'))
             .collect()
-    }
-
-    #[test]
-    fn anonymous_needs_serve() {
-        let parse = |args: &[&str]| parse_args(args.iter().map(|a| a.to_string()));
-        assert!(parse(&["--serve", "--anonymous"]).is_ok_and(|o| o.anonymous));
-        assert!(parse(&["--anonymous"]).is_err());
-        assert!(parse(&["--live", "--anonymous"]).is_err());
     }
 
     /// The man page must not fall behind the program.

@@ -175,11 +175,28 @@ share.
 
 ## Options
 
+The common options of `ps` work, written the same way (`-ef`, `aux`, `-p1`).
+Into a pipe neops prints exactly what `ps` prints; on a terminal it adds a frame
+and bars.
+
+```bash
+neops aux --sort=-%mem          # who uses the memory
+neops -ef --forest              # all processes, as a tree
+neops -p 1234 -o pid,comm=NAME  # columns of your choice
+neops -u root                   # one user's processes
+```
+
 | Option | Meaning |
 |---|---|
-| `-e`, `-A`, `--all` | all processes |
-| `-s`, `--sort KEY` | sort by `pid`, `cpu` or `mem` |
-| `--tree`, `--forest` | process tree |
+| `-e`, `-A`, `--all`, `ax` | all processes |
+| `-p`, `--pid LIST` | these processes; a bare number works too |
+| `-u`, `U`, `--user LIST` | the processes of these users |
+| `a`, `x` | BSD style: of all users; also without a terminal |
+| `-f` | full format |
+| `u` | user format, as in `aux` |
+| `-o`, `o`, `--format LIST` | columns of your choice |
+| `--sort`, `k LIST` | sort by any columns, `-` turns one around |
+| `--tree`, `--forest`, `f`, `-H` | process tree |
 | `--live` | task manager |
 | `--web` | task manager, starting in the live web |
 | `--web-check` | test what can be watched on this machine |
@@ -190,6 +207,8 @@ share.
 | `--compact` | no dashboard |
 | `--no-color` | no colors (`NO_COLOR` works too) |
 | `-h`, `--help` | help |
+
+The exit status is 1 when no process matched, as with `ps`.
 
 ## Documentation
 
@@ -209,9 +228,10 @@ with no build step. A test makes sure the man page lists every option.
 
 ## Limitations
 
-A young project. Most `ps` options are still missing, such as selecting by PID
-or user, custom columns and threads. UDP traffic and Unix sockets are not
-counted. Flame graphs of scripts show the interpreter. Linux only.
+A young project. Part of `ps` is still missing, such as threads, selecting by
+program name or terminal and the long format; see the
+[roadmap](docs/ROADMAP.md). UDP traffic and Unix sockets are not counted. Flame
+graphs of scripts show the interpreter. Linux only.
 
 ## Third-party code
 

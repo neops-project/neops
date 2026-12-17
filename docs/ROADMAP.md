@@ -8,26 +8,23 @@ something central.
 
 ## What neops has today
 
+Phase 1, the commands people type every day, is done. `tests/like_ps.rs`
+compares these with `ps` on the same machine.
+
 | `ps` | neops | |
 |---|---|---|
-| no options: your processes on this terminal | same | |
-| `-e`, `-A` | same, also `--all` | |
-| `--sort` | `-s`, `--sort` | only `pid`, `cpu`, `mem`, one key, fixed direction |
-| `--forest`, `f`, `-H` | `--tree`, `--forest` | only the long spellings |
+| UNIX, BSD and long spellings (`-ef`, `aux`, `--pid=1`) | same | |
+| no options, `-e`, `-A`, `a`, `x` | same, also `--all` | |
+| `-p`, `--pid`, bare numbers | same | |
+| `-u`, `U`, `--user` | same | names from `/etc/passwd` only |
+| `-f`, `u` | same | |
+| `-o`, `o`, `--format` | same | the columns in groups 1 to 3 below |
+| `--sort`, `k` | same, also the words `cpu` and `mem` | |
+| `--forest`, `f`, `-H` | same, also `--tree` | |
+| exit status 1 when nothing matches | same | 2 for wrong usage, where `ps` has 1 |
 
-## Phase 1: the commands people type every day
-
-| # | Feature | Example | What it needs | Size |
-|--:|---|---|---|:-:|
-| 1 | ps-style arguments | `ps -ef`, `ps aux` | joined flags (`-ef`), BSD flags without a dash (`aux`), values joined or apart (`-p1`, `-p 1`). Everything below depends on it; today `-ef` is "unknown option" | L |
-| 2 | BSD user format | `ps aux` | `a`, `x`, `u`; columns USER PID %CPU %MEM VSZ RSS TTY STAT START TIME COMMAND | M |
-| 3 | Full format | `ps -ef`, `ps -f` | `-f`; columns UID PID PPID C STIME TTY TIME CMD | S |
-| 4 | Select by PID | `ps -p 1234,5678` | `-p`, `--pid`, a bare number; comma and blank lists | S |
-| 5 | Choose columns | `ps -eo pid,ppid,%mem,cmd` | `-o`, `--format`, `o`; renaming (`pid=ID`), empty headers (`pid=`) | L |
-| 6 | Sort by any column | `ps aux --sort=-%mem` | every `-o` name as a key, `+` and `-`, several keys, `k` | M |
-| 7 | Select by user | `ps -u alice` | `-u`, `U`, `--user`; names or numbers | S |
-| 8 | Fit for scripts | `ps -p 1 -o comm=` | exit status 1 when nothing matches; in a pipe plain ASCII columns as `ps` prints them, without symbols or bars | M |
-| 9 | Tree spellings | `ps auxf`, `ps -ejH` | `f`, `-H`, also inside a selection | S |
+In a pipe the output matches `ps`; on a terminal neops adds a frame and bars.
+`-s` no longer stands for `--sort`.
 
 ## Phase 2: regular use
 
@@ -64,7 +61,7 @@ something central.
 
 ## Columns for `-o`
 
-Build them in this order; each is also a sort key.
+Groups 1 to 3 are done; each is also a sort key.
 
 1. `pid`, `ppid`, `user`, `uid`, `comm`, `args`/`cmd`, `%cpu`, `%mem`, `rss`,
    `vsz`, `stat`, `tty`, `time`
@@ -72,14 +69,6 @@ Build them in this order; each is also a sort key.
    `gid`, `ruser`, `euser`
 3. `lwp`/`tid`, `psr`, `wchan`, `pgid`, `sid`, `state`, `unit`, `cgroup`
 4. the rest of `ps L`
-
-## To decide before phase 1
-
-- **`-s` clashes.** neops uses it for `--sort`; in `ps` it selects sessions.
-  Suggestion: give it back to `ps` and keep `--sort`.
-- **Look or compatibility.** Suggestion: the `ps` flags choose processes and
-  columns; on a terminal neops keeps its colors and bars, in a pipe the output
-  matches `ps`.
 
 ## Done means
 

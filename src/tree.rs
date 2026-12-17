@@ -7,6 +7,25 @@ use crate::process::Process;
 /// Orders processes depth-first and returns each with the branch drawn in
 /// front of it. Siblings keep the order they have in `processes`.
 pub fn arrange(processes: &[Process]) -> Vec<(String, &Process)> {
+    walk(processes)
+        .into_iter()
+        .map(|(path, process)| {
+            let branch = match path.split_last() {
+                None => String::new(),
+                Some((&own, above)) => {
+                    let rails = above.iter().map(|&last| if last { "   " } else { "│  " });
+                    let tip = if own { "└─ " } else { "├─ " };
+                    rails.chain([tip]).collect()
+                }
+            };
+            (branch, process)
+        })
+        .collect()
+}
+
+/// The same order. With each process goes, for every step down from its root,
+/// whether that was the last child.
+pub fn walk(processes: &[Process]) -> Vec<(Vec<bool>, &Process)> {
     let listed: HashSet<u32> = processes.iter().map(|p| p.pid).collect();
     let mut children: HashMap<u32, Vec<&Process>> = HashMap::new();
     let mut roots = Vec::new();
@@ -23,41 +42,30 @@ pub fn arrange(processes: &[Process]) -> Vec<(String, &Process)> {
     // The second pass catches loops, which can only appear if a pid was reused
     // while we were reading `/proc`.
     for p in roots.into_iter().chain(processes) {
-        visit(p, String::new(), "", &children, &mut seen, &mut rows);
+        visit(p, Vec::new(), &children, &mut seen, &mut rows);
     }
     rows
 }
 
 fn visit<'a>(
     process: &'a Process,
-    branch: String,
-    indent: &str,
+    path: Vec<bool>,
     children: &HashMap<u32, Vec<&'a Process>>,
     seen: &mut HashSet<u32>,
-    rows: &mut Vec<(String, &'a Process)>,
+    rows: &mut Vec<(Vec<bool>, &'a Process)>,
 ) {
     if !seen.insert(process.pid) {
         return;
     }
-    rows.push((branch, process));
+    rows.push((path.clone(), process));
 
     let Some(kids) = children.get(&process.pid) else {
         return;
     };
     for (i, kid) in kids.iter().enumerate() {
-        let (tip, rail) = if i + 1 == kids.len() {
-            ("└─ ", "   ")
-        } else {
-            ("├─ ", "│  ")
-        };
-        visit(
-            kid,
-            format!("{indent}{tip}"),
-            &format!("{indent}{rail}"),
-            children,
-            seen,
-            rows,
-        );
+        let mut down = path.clone();
+        down.push(i + 1 == kids.len());
+        visit(kid, down, children, seen, rows);
     }
 }
 
@@ -69,16 +77,11 @@ pub mod tests {
         Process {
             pid,
             ppid,
-            uid: 0,
             state: 'S',
-            nice: 0,
-            tty_nr: 0,
-            start_time: 0,
-            cpu_ticks: 0,
-            cpu_seconds: 0,
-            cpu_percent: 0.0,
+            name: format!("p{pid}"),
             rss_kib: 100,
             command: format!("/usr/bin/p{pid} --flag"),
+            ..Process::default()
         }
     }
 

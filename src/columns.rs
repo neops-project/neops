@@ -1,0 +1,732 @@
+//! The columns of `ps`: their names, how wide they are and what they hold.
+
+use std::cell::OnceCell;
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::os::unix::fs::MetadataExt;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::process::{self, read_lossy, sanitize, tty_name, Process, TICKS_PER_SECOND as HZ};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    Pid,
+    Ppid,
+    User,
+    Ruser,
+    Uid,
+    Ruid,
+    Group,
+    Rgroup,
+    Gid,
+    Rgid,
+    Comm,
+    Args,
+    Cpu,
+    /// `%cpu` as a whole number.
+    C,
+    Mem,
+    Rss,
+    Vsz,
+    Stat,
+    State,
+    Tty,
+    Time,
+    BsdTime,
+    Etime,
+    Etimes,
+    Start,
+    StartTime,
+    BsdStart,
+    Lstart,
+    Nice,
+    Pri,
+    Nlwp,
+    Psr,
+    Wchan,
+    Pgid,
+    Sid,
+    Unit,
+    Cgroup,
+}
+
+/// A column by one of its names, with the header and width `ps` gives it.
+struct Spec(&'static str, &'static str, usize, bool, Key);
+
+const LEFT: bool = false;
+const RIGHT: bool = true;
+
+const SPECS: &[Spec] = &[
+    Spec("pid", "PID", 7, RIGHT, Key::Pid),
+    Spec("ppid", "PPID", 7, RIGHT, Key::Ppid),
+    Spec("user", "USER", 8, LEFT, Key::User),
+    Spec("euser", "EUSER", 8, LEFT, Key::User),
+    Spec("uname", "USER", 8, LEFT, Key::User),
+    Spec("ruser", "RUSER", 8, LEFT, Key::Ruser),
+    Spec("uid", "UID", 5, RIGHT, Key::Uid),
+    Spec("euid", "EUID", 5, RIGHT, Key::Uid),
+    Spec("ruid", "RUID", 5, RIGHT, Key::Ruid),
+    Spec("group", "GROUP", 8, LEFT, Key::Group),
+    Spec("egroup", "EGROUP", 8, LEFT, Key::Group),
+    Spec("rgroup", "RGROUP", 8, LEFT, Key::Rgroup),
+    Spec("gid", "GID", 5, RIGHT, Key::Gid),
+    Spec("egid", "EGID", 5, RIGHT, Key::Gid),
+    Spec("rgid", "RGID", 5, RIGHT, Key::Rgid),
+    Spec("comm", "COMMAND", 15, LEFT, Key::Comm),
+    Spec("ucomm", "COMMAND", 15, LEFT, Key::Comm),
+    Spec("ucmd", "CMD", 15, LEFT, Key::Comm),
+    Spec("args", "COMMAND", 27, LEFT, Key::Args),
+    Spec("command", "COMMAND", 27, LEFT, Key::Args),
+    Spec("cmd", "CMD", 27, LEFT, Key::Args),
+    Spec("%cpu", "%CPU", 4, RIGHT, Key::Cpu),
+    Spec("pcpu", "%CPU", 4, RIGHT, Key::Cpu),
+    Spec("c", "C", 2, RIGHT, Key::C),
+    Spec("%mem", "%MEM", 4, RIGHT, Key::Mem),
+    Spec("pmem", "%MEM", 4, RIGHT, Key::Mem),
+    Spec("rss", "RSS", 5, RIGHT, Key::Rss),
+    Spec("rssize", "RSS", 5, RIGHT, Key::Rss),
+    Spec("rsz", "RSZ", 5, RIGHT, Key::Rss),
+    Spec("vsz", "VSZ", 6, RIGHT, Key::Vsz),
+    Spec("vsize", "VSZ", 6, RIGHT, Key::Vsz),
+    Spec("stat", "STAT", 4, LEFT, Key::Stat),
+    Spec("state", "S", 1, LEFT, Key::State),
+    Spec("s", "S", 1, LEFT, Key::State),
+    Spec("tty", "TT", 8, LEFT, Key::Tty),
+    Spec("tt", "TT", 8, LEFT, Key::Tty),
+    Spec("tname", "TTY", 8, LEFT, Key::Tty),
+    Spec("time", "TIME", 8, RIGHT, Key::Time),
+    Spec("cputime", "TIME", 8, RIGHT, Key::Time),
+    Spec("bsdtime", "TIME", 6, RIGHT, Key::BsdTime),
+    Spec("etime", "ELAPSED", 11, RIGHT, Key::Etime),
+    Spec("etimes", "ELAPSED", 7, RIGHT, Key::Etimes),
+    Spec("start", "STARTED", 8, RIGHT, Key::Start),
+    Spec("start_time", "START", 5, RIGHT, Key::StartTime),
+    Spec("stime", "STIME", 5, RIGHT, Key::StartTime),
+    Spec("bsdstart", "START", 6, RIGHT, Key::BsdStart),
+    Spec("lstart", "STARTED", 24, RIGHT, Key::Lstart),
+    Spec("ni", "NI", 3, RIGHT, Key::Nice),
+    Spec("nice", "NI", 3, RIGHT, Key::Nice),
+    Spec("pri", "PRI", 3, RIGHT, Key::Pri),
+    Spec("nlwp", "NLWP", 4, RIGHT, Key::Nlwp),
+    Spec("thcount", "THCNT", 5, RIGHT, Key::Nlwp),
+    // Without the thread options a process is its first thread.
+    Spec("lwp", "LWP", 7, RIGHT, Key::Pid),
+    Spec("tid", "TID", 7, RIGHT, Key::Pid),
+    Spec("spid", "SPID", 7, RIGHT, Key::Pid),
+    Spec("psr", "PSR", 3, RIGHT, Key::Psr),
+    Spec("wchan", "WCHAN", 6, LEFT, Key::Wchan),
+    Spec("pgid", "PGID", 7, RIGHT, Key::Pgid),
+    Spec("pgrp", "PGRP", 7, RIGHT, Key::Pgid),
+    Spec("sid", "SID", 7, RIGHT, Key::Sid),
+    Spec("sess", "SESS", 7, RIGHT, Key::Sid),
+    Spec("session", "SESS", 7, RIGHT, Key::Sid),
+    Spec("unit", "UNIT", 31, LEFT, Key::Unit),
+    Spec("cgroup", "CGROUP", 27, LEFT, Key::Cgroup),
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Column {
+    pub key: Key,
+    pub header: String,
+    pub width: usize,
+    pub right: bool,
+}
+
+impl Column {
+    pub fn named(name: &str) -> Option<Column> {
+        let Spec(_, header, width, right, key) = SPECS.iter().find(|s| s.0 == name)?;
+        Some(Column {
+            key: *key,
+            header: header.to_string(),
+            width: *width,
+            right: *right,
+        })
+    }
+
+    /// With a header of the user's choosing, which may widen the column.
+    pub fn titled(mut self, header: &str) -> Column {
+        self.header = header.to_string();
+        self.width = self.width.max(header.chars().count());
+        self
+    }
+
+    /// Whether this column says what runs, where a tree is drawn.
+    pub fn names_the_command(&self) -> bool {
+        matches!(self.key, Key::Comm | Key::Args)
+    }
+}
+
+/// The sets of columns that have an option of their own.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Format {
+    /// No format option.
+    Default,
+    /// What `ps` shows for BSD options that do not choose a format.
+    BsdDefault,
+    /// `-f`
+    Full,
+    /// `u`
+    User,
+    /// `-o`
+    Custom(Vec<Column>),
+}
+
+impl Format {
+    pub fn columns(&self) -> Vec<Column> {
+        let named = |names: &[&str]| -> Vec<Column> {
+            names.iter().filter_map(|n| Column::named(n)).collect()
+        };
+        match self {
+            Format::Default => named(&["pid", "tname", "time", "ucmd"]),
+            Format::BsdDefault => named(&["pid", "tname", "stat", "bsdtime", "command"]),
+            Format::Full => {
+                let mut columns =
+                    named(&["user", "pid", "ppid", "c", "stime", "tname", "time", "cmd"]);
+                columns[0].header = "UID".to_string();
+                columns
+            }
+            Format::User => named(&[
+                "user",
+                "pid",
+                "%cpu",
+                "%mem",
+                "vsz",
+                "rss",
+                "tname",
+                "stat",
+                "start_time",
+                "bsdtime",
+                "command",
+            ]),
+            Format::Custom(columns) => columns.clone(),
+        }
+    }
+}
+
+/// Time of day, from the C library, which knows the time zone.
+mod clock {
+    #[repr(C, align(8))]
+    pub struct Tm([u8; 128]);
+
+    extern "C" {
+        fn localtime_r(time: *const i64, out: *mut Tm) -> *mut Tm;
+        fn strftime(out: *mut u8, max: usize, format: *const u8, tm: *const Tm) -> usize;
+    }
+
+    /// `format` must end with a zero byte.
+    pub fn format(seconds: i64, format: &str) -> String {
+        assert!(format.ends_with('\0'));
+        let mut tm = Tm([0; 128]);
+        let mut text = [0; 64];
+        // SAFETY: `Tm` is larger than the C library's `struct tm`, and
+        // `strftime` writes no more than the length it is given.
+        let written = unsafe {
+            if localtime_r(&seconds, &mut tm).is_null() {
+                return "?".to_string();
+            }
+            strftime(text.as_mut_ptr(), text.len(), format.as_ptr(), &tm)
+        };
+        String::from_utf8_lossy(&text[..written]).into_owned()
+    }
+}
+
+/// What the values are computed from besides the process itself.
+pub struct Context {
+    /// Whether text may go beyond ASCII.
+    utf8: bool,
+    users: HashMap<u32, String>,
+    groups: OnceCell<HashMap<u32, String>>,
+    memory_kib: u64,
+    /// Clock ticks since the machine started, and when that was.
+    uptime: u64,
+    boot: i64,
+    now: i64,
+}
+
+impl Context {
+    pub fn new(users: HashMap<u32, String>) -> Self {
+        let number = |path: &str, name: &str| {
+            read_lossy(path)
+                .and_then(|text| {
+                    let line = text.lines().find_map(|l| l.strip_prefix(name))?;
+                    line.split_whitespace().next()?.parse::<u64>().ok()
+                })
+                .unwrap_or(0)
+        };
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        Context {
+            users,
+            groups: OnceCell::new(),
+            memory_kib: number("/proc/meminfo", "MemTotal:"),
+            uptime: (process::uptime_seconds() * HZ as f64) as u64,
+            utf8: locale::utf8(),
+            boot: number("/proc/stat", "btime ") as i64,
+            now,
+        }
+    }
+
+    fn user(&self, uid: u32) -> String {
+        let name = self.users.get(&uid).cloned();
+        name.unwrap_or_else(|| uid.to_string())
+    }
+
+    fn group(&self, gid: u32) -> String {
+        let groups = self.groups.get_or_init(|| {
+            read_lossy("/etc/group")
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|line| {
+                    let mut parts = line.split(':');
+                    let name = parts.next()?;
+                    Some((parts.nth(1)?.parse().ok()?, sanitize(name)))
+                })
+                .collect()
+        });
+        groups.get(&gid).cloned().unwrap_or_else(|| gid.to_string())
+    }
+
+    /// Seconds since the process started.
+    fn age(&self, p: &Process) -> u64 {
+        // Rounded down only at the end, as `ps` does.
+        self.uptime.saturating_sub(p.start_time) / HZ
+    }
+
+    fn started(&self, p: &Process) -> i64 {
+        self.boot + (p.start_time / HZ) as i64
+    }
+
+    /// Processor use over the whole life of the process, in tenths of a percent.
+    fn cpu(&self, p: &Process) -> u64 {
+        (p.cpu_ticks * 1000 / HZ)
+            .checked_div(self.age(p))
+            .unwrap_or(0)
+    }
+
+    fn memory(&self, p: &Process) -> u64 {
+        (p.rss_kib * 1000).checked_div(self.memory_kib).unwrap_or(0)
+    }
+}
+
+/// Days, hours, minutes and seconds.
+fn parts(seconds: u64) -> (u64, u64, u64, u64) {
+    (
+        seconds / 86400,
+        seconds / 3600 % 24,
+        seconds / 60 % 60,
+        seconds % 60,
+    )
+}
+
+fn tenths(value: u64) -> String {
+    if value < 1000 {
+        format!("{}.{}", value / 10, value % 10)
+    } else {
+        (value / 10).to_string()
+    }
+}
+
+fn state_letters(p: &Process) -> String {
+    let mut letters = p.state.to_string();
+    let marks = [
+        (p.nice < 0, '<'),
+        (p.nice > 0, 'N'),
+        (p.locked_kib > 0, 'L'),
+        (p.session == p.pid, 's'),
+        (p.threads > 1, 'l'),
+        (p.foreground_group == p.group_id as i64, '+'),
+    ];
+    letters.extend(marks.iter().filter(|m| m.0).map(|m| m.1));
+    letters
+}
+
+/// The control group line of `/proc/<pid>/cgroup`.
+fn cgroup(pid: u32) -> String {
+    let text = read_lossy(&format!("/proc/{pid}/cgroup")).unwrap_or_default();
+    match text.lines().next() {
+        // Kernel threads are in no group.
+        None | Some("0::/") => "-".to_string(),
+        Some(line) => sanitize(line),
+    }
+}
+
+/// The system unit, as systemd counts it: the first service or scope.
+fn unit(pid: u32) -> String {
+    let group = cgroup(pid);
+    let found = group
+        .split('/')
+        .find(|part| part.ends_with(".service") || part.ends_with(".scope"));
+    found.unwrap_or("-").to_string()
+}
+
+/// The name of the terminal, or `?` if there is none that can be seen: that of
+/// a sandbox has a number of its own and no file here.
+fn terminal(number: u32) -> String {
+    let name = tty_name(number);
+    let there = std::fs::metadata(format!("/dev/{name}"))
+        .is_ok_and(|file| file.rdev() == u64::from(number));
+    if number != 0 && there {
+        name
+    } else {
+        "?".to_string()
+    }
+}
+
+/// What the C library knows about the user's terminal, which `ps` goes by.
+pub mod locale {
+    use std::ffi::{c_char, c_int, CStr};
+    use std::sync::OnceLock;
+
+    extern "C" {
+        fn setlocale(category: c_int, locale: *const c_char) -> *mut c_char;
+        fn nl_langinfo(item: c_int) -> *const c_char;
+        fn wcwidth(c: c_int) -> c_int;
+    }
+
+    const LC_CTYPE: c_int = 0;
+    const CODESET: c_int = 14;
+
+    /// Whether text may go beyond ASCII.
+    pub fn utf8() -> bool {
+        static UTF8: OnceLock<bool> = OnceLock::new();
+        *UTF8.get_or_init(|| {
+            // SAFETY: both get valid strings, and the answer is copied from
+            // before anything can change the locale again.
+            unsafe {
+                setlocale(LC_CTYPE, c"".as_ptr());
+                CStr::from_ptr(nl_langinfo(CODESET)).to_bytes() == b"UTF-8"
+            }
+        })
+    }
+
+    /// The places a character takes on a terminal: none, one or two.
+    pub fn cell(c: char) -> usize {
+        if c.is_ascii() {
+            return 1;
+        }
+        utf8();
+        // SAFETY: takes any number and only reads the locale.
+        let places = unsafe { wcwidth(c as c_int) };
+        usize::try_from(places).unwrap_or(1)
+    }
+
+    pub fn cells(text: &str) -> usize {
+        text.chars().map(cell).sum()
+    }
+}
+
+/// Text of a process as `ps` prints it: what cannot be shown becomes a mark,
+/// and without UTF-8 so does every byte beyond ASCII.
+fn printable(bytes: &[u8], utf8: bool) -> String {
+    if !utf8 {
+        let ascii = |&byte: &u8| match byte {
+            b' '..=b'~' => char::from(byte),
+            0..=0x1f | 0x7f => '.',
+            _ => '?',
+        };
+        return bytes.iter().map(ascii).collect();
+    }
+    let mut text = String::new();
+    for chunk in bytes.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            match c {
+                '\0'..='\x1f' | '\x7f' => text.push('?'),
+                '\u{80}'..='\u{9f}' => text.push_str("??"),
+                _ => text.push(c),
+            }
+        }
+        text.extend(chunk.invalid().iter().map(|_| '?'));
+    }
+    text
+}
+
+fn name(p: &Process, utf8: bool) -> String {
+    match p.raw_name.as_slice() {
+        [] => p.name.clone(),
+        raw => printable(raw, utf8),
+    }
+}
+
+/// The whole command line, or the name in brackets where there is none.
+fn command_line(p: &Process, utf8: bool) -> String {
+    let text = match p.raw_command.as_slice() {
+        [] if p.raw_name.is_empty() => p.command.clone(),
+        [] => format!("[{}]", name(p, utf8)),
+        raw => printable(raw, utf8),
+    };
+    // Only here does `ps` say that a process has ended.
+    if p.state == 'Z' {
+        format!("{text} <defunct>")
+    } else {
+        text
+    }
+}
+
+/// What `column` shows for `p`.
+pub fn value(column: &Column, p: &Process, context: &Context) -> String {
+    // Names that do not fit end in a plus sign, as with `ps`.
+    let fitting = |name: String| {
+        if name.chars().count() <= column.width {
+            name
+        } else {
+            let kept: String = name.chars().take(column.width - 1).collect();
+            format!("{kept}+")
+        }
+    };
+    let started = |format: &str| clock::format(context.started(p), format);
+    match column.key {
+        Key::Pid => p.pid.to_string(),
+        Key::Ppid => p.ppid.to_string(),
+        Key::User => fitting(context.user(p.uid)),
+        Key::Ruser => fitting(context.user(p.real_uid)),
+        Key::Uid => p.uid.to_string(),
+        Key::Ruid => p.real_uid.to_string(),
+        Key::Group => fitting(context.group(p.gid)),
+        Key::Rgroup => fitting(context.group(p.real_gid)),
+        Key::Gid => p.gid.to_string(),
+        Key::Rgid => p.real_gid.to_string(),
+        Key::Comm => name(p, context.utf8),
+        Key::Args => command_line(p, context.utf8),
+        // These three come padded from `ps`, so a column before them that is
+        // too wide cannot take their room.
+        Key::Cpu => format!("{:>4}", tenths(context.cpu(p))),
+        Key::C => (context.cpu(p) / 10).min(99).to_string(),
+        Key::Mem => format!("{:>4}", tenths(context.memory(p))),
+        Key::Rss => p.rss_kib.to_string(),
+        Key::Vsz => p.virtual_kib.to_string(),
+        Key::Stat => state_letters(p),
+        Key::State => p.state.to_string(),
+        Key::Tty => terminal(p.tty_nr),
+        Key::Time => {
+            let (days, hours, minutes, seconds) = parts(p.cpu_ticks / HZ);
+            let days = if days > 0 {
+                format!("{days}-")
+            } else {
+                String::new()
+            };
+            format!("{days}{hours:02}:{minutes:02}:{seconds:02}")
+        }
+        Key::BsdTime => {
+            let seconds = p.cpu_ticks / HZ;
+            format!("{:>3}:{:02}", seconds / 60, seconds % 60)
+        }
+        Key::Etime => {
+            let (days, hours, minutes, seconds) = parts(context.age(p));
+            match (days, hours) {
+                (0, 0) => format!("{minutes:02}:{seconds:02}"),
+                (0, _) => format!("{hours:02}:{minutes:02}:{seconds:02}"),
+                _ => format!("{days}-{hours:02}:{minutes:02}:{seconds:02}"),
+            }
+        }
+        Key::Etimes => context.age(p).to_string(),
+        Key::Start => {
+            if context.now - context.started(p) > 86400 {
+                started("  %b %d\0")
+            } else {
+                started("%H:%M:%S\0")
+            }
+        }
+        Key::StartTime => {
+            let day = |at| clock::format(at, "%Y %j\0");
+            let (then, now) = (day(context.started(p)), day(context.now));
+            if then.get(..4) != now.get(..4) {
+                started("%Y\0")
+            } else if then != now {
+                started("%b%d\0")
+            } else {
+                started("%H:%M\0")
+            }
+        }
+        Key::BsdStart => {
+            if context.now - context.started(p) > 86400 {
+                started("%b %d\0")
+            } else {
+                started("%H:%M\0")
+            }
+        }
+        Key::Lstart => started("%a %b %e %H:%M:%S %Y\0"),
+        // The other scheduling policies have no niceness.
+        Key::Nice => match p.policy {
+            0 | 3 => p.nice.to_string(),
+            _ => "-".to_string(),
+        },
+        Key::Pri => (39 - p.priority).to_string(),
+        Key::Nlwp => p.threads.to_string(),
+        Key::Psr => p.processor.to_string(),
+        Key::Wchan => {
+            let waits = read_lossy(&format!("/proc/{}/wchan", p.pid)).unwrap_or_default();
+            match waits.trim() {
+                "" | "0" => "-".to_string(),
+                name => sanitize(name),
+            }
+        }
+        Key::Pgid => p.group_id.to_string(),
+        Key::Sid => p.session.to_string(),
+        Key::Unit => unit(p.pid),
+        Key::Cgroup => cgroup(p.pid),
+    }
+}
+
+/// The number behind a column, for those that are sorted by one.
+fn number(key: Key, p: &Process, context: &Context) -> Option<i64> {
+    let number = match key {
+        Key::Pid => p.pid as i64,
+        Key::Ppid => p.ppid as i64,
+        Key::Uid => p.uid as i64,
+        Key::Ruid => p.real_uid as i64,
+        Key::Gid => p.gid as i64,
+        Key::Rgid => p.real_gid as i64,
+        Key::Cpu | Key::C => context.cpu(p) as i64,
+        Key::Mem | Key::Rss => p.rss_kib as i64,
+        Key::Vsz => p.virtual_kib as i64,
+        Key::Time | Key::BsdTime => p.cpu_ticks as i64,
+        // Started earlier means running longer.
+        Key::Etime | Key::Etimes => -(p.start_time as i64),
+        Key::Start | Key::StartTime | Key::BsdStart | Key::Lstart => p.start_time as i64,
+        Key::Nice => p.nice as i64,
+        Key::Pri => (39 - p.priority) as i64,
+        Key::Nlwp => p.threads as i64,
+        Key::Psr => p.processor as i64,
+        Key::Pgid => p.group_id as i64,
+        Key::Sid => p.session as i64,
+        Key::Tty => p.tty_nr as i64,
+        _ => return None,
+    };
+    Some(number)
+}
+
+/// One key of `--sort`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Order {
+    pub key: Key,
+    pub descending: bool,
+}
+
+/// Reads `--sort`'s list, such as `-%mem,+pid`.
+pub fn orders(list: &str) -> Option<Vec<Order>> {
+    list.split(',')
+        .map(|word| {
+            // The words neops has always had put the biggest first.
+            match word {
+                "cpu" => {
+                    return Some(Order {
+                        key: Key::Cpu,
+                        descending: true,
+                    })
+                }
+                "mem" => {
+                    return Some(Order {
+                        key: Key::Rss,
+                        descending: true,
+                    })
+                }
+                _ => {}
+            }
+            let (descending, name) = match word.strip_prefix('-') {
+                Some(name) => (true, name),
+                None => (false, word.strip_prefix('+').unwrap_or(word)),
+            };
+            let key = Column::named(name)?.key;
+            Some(Order { key, descending })
+        })
+        .collect()
+}
+
+/// Sorts by the given keys, and by PID where they do not tell apart. For a
+/// tree `ps` puts the parent first of all, and without keys goes by age.
+pub fn sort(processes: &mut [Process], orders: &[Order], tree: bool, context: &Context) {
+    processes.sort_by_key(|p| p.pid);
+    let by_age = [Order {
+        key: Key::Start,
+        descending: false,
+    }];
+    let orders = if tree && orders.is_empty() {
+        &by_age[..]
+    } else {
+        orders
+    };
+    if orders.is_empty() {
+        return;
+    }
+    processes.sort_by(|a, b| {
+        orders.iter().fold(Ordering::Equal, |found, order| {
+            found.then_with(|| {
+                let compared = match number(order.key, a, context) {
+                    Some(first) => first.cmp(&number(order.key, b, context).unwrap_or(0)),
+                    None => {
+                        let column = Column {
+                            key: order.key,
+                            header: String::new(),
+                            width: usize::MAX,
+                            right: false,
+                        };
+                        value(&column, a, context).cmp(&value(&column, b, context))
+                    }
+                };
+                if order.descending {
+                    compared.reverse()
+                } else {
+                    compared
+                }
+            })
+        })
+    });
+    if tree {
+        processes.sort_by_key(|p| p.ppid);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marks_what_cannot_be_shown() {
+        let text = b"a\tb \xc3\xbc\xc2\x85\xff ";
+        assert_eq!(printable(text, false), "a.b ????? ");
+        assert_eq!(printable(text, true), "a?b \u{fc}??? ");
+    }
+
+    #[test]
+    fn every_column_of_a_format_exists() {
+        for (format, count) in [
+            (Format::Default, 4),
+            (Format::BsdDefault, 5),
+            (Format::Full, 8),
+            (Format::User, 11),
+        ] {
+            assert_eq!(format.columns().len(), count, "{format:?}");
+        }
+    }
+
+    #[test]
+    fn formats_like_ps() {
+        assert_eq!(tenths(0), "0.0");
+        assert_eq!(tenths(999), "99.9");
+        assert_eq!(tenths(1503), "150");
+        assert_eq!(parts(90061), (1, 1, 1, 1));
+        let p = Process {
+            pid: 7,
+            session: 7,
+            state: 'S',
+            nice: -5,
+            threads: 3,
+            group_id: 7,
+            foreground_group: 7,
+            ..Process::default()
+        };
+        assert_eq!(state_letters(&p), "S<sl+");
+    }
+
+    #[test]
+    fn reads_sort_keys() {
+        let order = |key, descending| Order { key, descending };
+        assert_eq!(
+            orders("-%mem,+pid"),
+            Some(vec![order(Key::Mem, true), order(Key::Pid, false)])
+        );
+        assert_eq!(orders("cpu"), Some(vec![order(Key::Cpu, true)]));
+        assert_eq!(orders("nosuch"), None);
+    }
+}

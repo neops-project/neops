@@ -1,18 +1,31 @@
 .\" Manual page of neops. Preview:  man -l man/neops.1
 .\" A test in src/main.rs checks that every option of --help is listed here.
-.TH NEOPS 1 "2026-12-16" "neops 0.1.0" "User Commands"
+.TH NEOPS 1 "2026-12-17" "neops 0.1.0" "User Commands"
 .
 .SH NAME
 neops \- a modern ps: process list, task manager and a live 3D view of the system
 .
 .SH SYNOPSIS
 .B neops
-.RB [ \-e | \-A | \-\-all ]
-.RB [ \-s | \-\-sort
-.IR KEY ]
+.RB [ \-eAfH ]
+.RB [ \-p
+.IR LIST ]
+.RB [ \-u
+.IR LIST ]
+.RB [ \-o
+.IR LIST ]
+.RB [ \-\-sort
+.IR LIST ]
 .RB [ \-\-tree ]
 .RB [ \-\-compact ]
 .RB [ \-\-no\-color ]
+.br
+.B neops
+.RB [ a ]\c
+.RB [ u ]\c
+.RB [ x ]\c
+.RB [ f ]
+.RI [ PID ...]
 .br
 .B neops
 .BR \-\-live | \-\-web
@@ -37,7 +50,12 @@ shows the processes of a Linux system. It can be used in four ways:
 .B the list
 Without options it prints your processes on the current terminal, like
 .BR ps (1),
-with bars and, above them, a small dashboard.
+with bars and, above them, a small dashboard. It takes the options of
+.BR ps (1)
+that are used most, written the same way, such as
+.B \-ef
+and
+.BR aux .
 .TP
 .B the task manager
 .B \-\-live
@@ -65,25 +83,109 @@ it can see more; see
 .BR "ROOT MODE" .
 .
 .SH OPTIONS
+As with
+.BR ps (1),
+options can be written in three ways, and mixed:
+.TP
+.B \-ef
+UNIX style, after one dash. Options can be joined.
+.TP
+.B aux
+BSD style, without a dash.
+.TP
+.B \-\-pid=1
+Long, after two dashes. The value may also follow as the next word.
+.PP
+A value can be joined to its option or follow it:
+.B \-p1
+and
+.B \-p 1
+are the same. Lists are separated by commas or blanks.
+.
+.SS Which processes
+Without any of these,
+.B neops
+lists your processes on the current terminal.
 .TP
 .BR \-e ", " \-A ", " \-\-all
-Show all processes, not only your own on this terminal. The task manager and the
-live web always start with all processes.
+All processes.
 .TP
-.BR \-s ", " \-\-sort " \fIKEY\fR"
-Sort by
-.B pid
-(default),
+.BR \-p ", " p ", " \-\-pid " \fILIST\fR"
+The processes with these numbers. A number on its own works too:
+.BR "neops 1" .
+.TP
+.BR \-u ", " U ", " \-\-user " \fILIST\fR"
+The processes of these users, by name or number.
+.TP
+.B a
+BSD style: the processes of all users that have a terminal.
+.TP
+.B x
+BSD style: also the processes without a terminal. Together,
+.B ax
+means all.
+.PP
+.B \-p
+and
+.B \-u
+add up, and
+.B \-e
+includes them.
+.
+.SS Which columns
+.TP
+.B \-f
+Full: UID, PID, PPID, C, STIME, TTY, TIME and CMD.
+.TP
+.B u
+BSD style: USER, PID, %CPU, %MEM, VSZ, RSS, TTY, STAT, START, TIME and COMMAND,
+as in
+.BR "neops aux" .
+.TP
+.BR \-o ", " o ", " \-\-format " \fILIST\fR"
+The columns of your choice, in your order; see
+.BR COLUMNS .
+.B name=HEADER
+renames a column. An empty header, as in
+.BR "\-o pid=" ,
+leaves it blank, and when all are empty there is no header line.
+.PP
+BSD options without
+.B u
+show PID, TTY, STAT, TIME and COMMAND.
+.
+.SS Order and tree
+.TP
+.BR \-\-sort ", " k " \fILIST\fR"
+Sort by these columns. A
+.B \-
+in front turns one around:
+.BR "\-\-sort=\-%mem,pid" .
+The words
 .B cpu
-or
-.BR mem .
-The task manager sorts by CPU usage unless told otherwise.
+and
+.B mem
+put the biggest first. Without this, processes are in the order of their numbers.
+The task manager sorts by one of
+.BR pid ", " cpu " and " mem ,
+by CPU usage unless told otherwise.
 .TP
-.BR \-\-tree ", " \-\-forest
+.BR \-\-tree ", " \-\-forest ", " f
 Show processes as a tree, children below their parent.
 .TP
+.B \-H
+Like
+.BR \-\-tree ,
+indenting without drawing branches.
+.
+.SS Other ways to look
+.TP
 .B \-\-live
-Start the interactive task manager. See
+Start the interactive task manager. It starts with all processes unless
+.B \-p
+or
+.B \-u
+name some. See
 .BR "TASK MANAGER" .
 .TP
 .B \-\-web
@@ -126,8 +228,73 @@ Do not use colors.
 .BR \-h ", " \-\-help
 Print a short help and exit.
 .
+.SH COLUMNS
+These names can be given to
+.B \-o
+and
+.BR \-\-sort .
+.TP
+.B pid ppid pgid sid lwp tid
+Numbers of the process, its parent, group, session and first thread. Also as pgrp, sess, session and spid.
+.TP
+.B user ruser uid ruid
+Who it runs as, and who started it, by name or number. Also as euser, uname and euid.
+.TP
+.B group rgroup gid rgid
+The same for the group. Also as egroup and egid.
+.TP
+.B comm args
+Name of the program, and the whole command line. Also as ucomm, ucmd, command and cmd.
+.TP
+.B %cpu c
+Processor time divided by the lifetime of the process, with and without a decimal. Also as pcpu.
+.TP
+.B %mem rss vsz
+Share of the memory, resident memory and virtual size, both in KiB. Also as pmem, rssize, rsz and vsize.
+.TP
+.B stat state
+State with its flags, or only its letter. Also as s.
+.TP
+.B ni pri nlwp psr wchan
+Niceness, priority, number of threads, processor last used, and where in the kernel it waits. Also as nice and thcount.
+.TP
+.B tty tname
+Terminal, or ? without one. They differ in the header. Also as tt.
+.TP
+.B time bsdtime
+Processor time used, as hours or as minutes. Also as cputime.
+.TP
+.B etime etimes
+Time since the start, readable or in seconds.
+.TP
+.B start start_time bsdstart lstart
+When it started, from short to complete. Also as stime.
+.TP
+.B unit cgroup
+The systemd unit and the control group it belongs to.
+.
 .SH OUTPUT
-The list has these columns:
+.SS Into a pipe or a file
+The output is what
+.BR ps (1)
+prints: the same columns, headers and widths, without colors, frames or bars.
+Scripts written for
+.B ps
+can read it.
+.SS On a terminal
+With
+.BR \-f ,
+.BR u ,
+.B \-o
+or BSD options, the columns are those of
+.BR ps ,
+in a frame, with small bars for
+.B %CPU
+and
+.BR %MEM .
+Without any of these,
+.B neops
+shows its own columns:
 .TP
 .B PID
 Number of the process.
@@ -140,7 +307,7 @@ Running, sleeping, waiting for the drive, stopped or zombie.
 .TP
 .B CPU %
 Processor time divided by the lifetime of the process, as in
-.BR ps (1).
+.BR ps .
 In the task manager it is the use since the last refresh, where 100 is one full
 core.
 .TP
@@ -163,8 +330,7 @@ On a narrow terminal the
 .B TTY
 column is dropped first, then
 .BR TIME ,
-then the small bars. When the output goes to a pipe, the list is plain columns
-without colors, frame or dashboard.
+then the small bars.
 .PP
 The dashboard appears in terminals at least 72 columns wide. Its
 .B pressure
@@ -473,17 +639,34 @@ has no configuration files. The browser keeps the choices made in the city.
 Success.
 .TP
 .B 1
-Something failed, such as a port that is already in use.
+No process matched, or something failed, such as a port that is already in use.
 .TP
 .B 2
 Wrong usage.
 .
 .SH EXAMPLES
-All processes, the busiest first:
+All processes, the two classic ways:
 .PP
 .RS
 .EX
-neops \-\-all \-\-sort cpu
+neops \-ef
+neops aux
+.EE
+.RE
+.PP
+The ten that use the most memory:
+.PP
+.RS
+.EX
+neops \-eo pid,user,%mem,rss,comm \-\-sort=\-rss | head \-11
+.EE
+.RE
+.PP
+In a script, the name of a process, and whether it still runs:
+.PP
+.RS
+.EX
+neops \-p 1234 \-o comm=
 .EE
 .RE
 .PP
@@ -520,10 +703,17 @@ neops \-\-serve \-\-anonymous
 .RE
 .
 .SH LIMITATIONS
-Linux only. Most options of
+Linux only. Part of
 .BR ps (1)
-are missing, such as selecting by PID or user, choosing columns and listing
-threads. UDP traffic and Unix sockets are not counted by the live web. Flame
+is still missing, such as threads, selecting by program name or terminal, the
+long format, and wider or header\-less output
+.RB ( w ", " \-\-no\-headers );
+.I docs/ROADMAP.md
+lists it all. User and group names come from
+.I /etc/passwd
+and
+.IR /etc/group
+only. UDP traffic and Unix sockets are not counted by the live web. Flame
 graphs of scripts show the interpreter, not the functions of the script.
 .
 .SH SEE ALSO

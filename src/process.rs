@@ -6,11 +6,29 @@ use std::fs;
 /// Clock ticks per second used by `/proc/<pid>/stat` (USER_HZ, 100 on Linux).
 pub const TICKS_PER_SECOND: u64 = 100;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Process {
     pub pid: u32,
     pub ppid: u32,
+    /// The effective user, whose rights the process has.
     pub uid: u32,
+    pub real_uid: u32,
+    pub gid: u32,
+    pub real_gid: u32,
+    /// The name the kernel keeps, at most 15 characters.
+    pub name: String,
+    pub threads: u64,
+    pub virtual_kib: u64,
+    /// Memory that may not be swapped out.
+    pub locked_kib: u64,
+    pub group_id: u32,
+    pub session: u32,
+    /// The process group that the terminal is listening to.
+    pub foreground_group: i64,
+    /// As the kernel counts it; lower runs first.
+    pub priority: i32,
+    pub processor: u32,
+    pub policy: u32,
     pub state: char,
     /// Priority from -20 (high) to 19 (low).
     pub nice: i32,
@@ -26,6 +44,10 @@ pub struct Process {
     /// Resident memory in KiB (0 for kernel threads and zombies).
     pub rss_kib: u64,
     pub command: String,
+    /// The name and the command line byte for byte, for printing them the way
+    /// `ps` does. The command line is empty where there is none.
+    pub raw_name: Vec<u8>,
+    pub raw_command: Vec<u8>,
 }
 
 /// The fields we need from `/proc/<pid>/stat`.
@@ -33,7 +55,13 @@ struct Stat {
     comm: String,
     state: char,
     ppid: u32,
+    group_id: u32,
+    session: u32,
     tty_nr: u32,
+    foreground_group: i64,
+    priority: i32,
+    processor: u32,
+    policy: u32,
     utime: u64,
     stime: u64,
     nice: i32,
@@ -54,7 +82,14 @@ fn parse_stat(line: &str) -> Option<Stat> {
         comm,
         state: fields.first()?.chars().next()?,
         ppid: number(1)? as u32,
+        group_id: number(2)? as u32,
+        session: number(3)? as u32,
         tty_nr: number(4)? as u32,
+        foreground_group: fields.get(5)?.parse().ok()?,
+        priority: fields.get(15)?.parse().ok()?,
+        // Not there with very old kernels.
+        processor: number(36).unwrap_or(0) as u32,
+        policy: number(38).unwrap_or(0) as u32,
         utime: number(11)?,
         stime: number(12)?,
         nice: fields.get(16)?.parse().ok()?,
@@ -160,21 +195,38 @@ pub fn user_names() -> HashMap<u32, String> {
 
 /// Reads one process. Returns `None` if it exited in the meantime.
 pub fn read_process(pid: u32, uptime: f64) -> Option<Process> {
-    let stat = parse_stat(&read_lossy(&format!("/proc/{pid}/stat"))?)?;
+    let line = fs::read(format!("/proc/{pid}/stat")).ok()?;
+    let stat = parse_stat(&String::from_utf8_lossy(&line))?;
+    // The name is between the first '(' and the last ')'.
+    let open = line.iter().position(|&b| b == b'(')?;
+    let close = line.iter().rposition(|&b| b == b')')?;
+    let raw_name = line.get(open + 1..close)?.to_vec();
     let status = read_lossy(&format!("/proc/{pid}/status"))?;
 
-    // "Uid:" lists real, effective, saved and filesystem uid.
-    let uid = field(&status, "Uid")?
-        .split_whitespace()
-        .nth(1)?
-        .parse()
-        .ok()?;
-    let rss_kib = field(&status, "VmRSS")
-        .and_then(|v| v.split_whitespace().next()?.parse().ok())
-        .unwrap_or(0);
+    // "Uid:" and "Gid:" list real, effective, saved and filesystem ids.
+    let ids = |key: &str| -> Option<(u32, u32)> {
+        let mut words = field(&status, key)?.split_whitespace();
+        Some((words.next()?.parse().ok()?, words.next()?.parse().ok()?))
+    };
+    let (real_uid, uid) = ids("Uid")?;
+    let (real_gid, gid) = ids("Gid")?;
+    let number = |key: &str| {
+        field(&status, key)
+            .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok())
+            .unwrap_or(0)
+    };
 
-    let cmdline = read_lossy(&format!("/proc/{pid}/cmdline")).unwrap_or_default();
-    let cmdline = sanitize(&cmdline.replace('\0', " "));
+    let mut raw_command = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    while raw_command.last() == Some(&0) {
+        raw_command.pop();
+    }
+    // Arguments are separated by NUL; a line break would end the row.
+    for byte in &mut raw_command {
+        if matches!(byte, 0 | b'\n') {
+            *byte = b' ';
+        }
+    }
+    let cmdline = sanitize(&String::from_utf8_lossy(&raw_command));
     let command = if cmdline.is_empty() {
         // Kernel threads and zombies have no command line.
         format!("[{}]", sanitize(&stat.comm))
@@ -194,6 +246,19 @@ pub fn read_process(pid: u32, uptime: f64) -> Option<Process> {
         pid,
         ppid: stat.ppid,
         uid,
+        real_uid,
+        gid,
+        real_gid,
+        name: sanitize(&stat.comm),
+        threads: number("Threads"),
+        virtual_kib: number("VmSize"),
+        locked_kib: number("VmLck"),
+        group_id: stat.group_id,
+        session: stat.session,
+        foreground_group: stat.foreground_group,
+        priority: stat.priority,
+        processor: stat.processor,
+        policy: stat.policy,
         state: stat.state,
         nice: stat.nice,
         tty_nr: stat.tty_nr,
@@ -201,8 +266,10 @@ pub fn read_process(pid: u32, uptime: f64) -> Option<Process> {
         cpu_ticks: ticks,
         cpu_seconds: ticks / TICKS_PER_SECOND,
         cpu_percent,
-        rss_kib,
+        rss_kib: number("VmRSS"),
         command,
+        raw_name,
+        raw_command,
     })
 }
 

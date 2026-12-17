@@ -14,22 +14,44 @@ for a reference in the terminal, the [man page](../man/neops.1).
 
 ## Options
 
-| Option              | Meaning                                  |
-|---------------------|------------------------------------------|
-| (none)              | your processes on the current terminal   |
-| `-e`, `-A`, `--all` | all processes                            |
-| `-s`, `--sort KEY`  | sort by `pid` (default), `cpu` or `mem`  |
-| `--tree`, `--forest`| show the process tree                    |
-| `--live`            | full-screen view, refreshes every second |
-| `--web`             | like `--live`, starting in the live web  |
-| `--web-check`       | try what the live web can watch          |
-| `--serve`           | the machine as a 3D city in a browser    |
-| `--anonymous`       | with `--serve`: hide personal details    |
-| `--port PORT`       | port for `--serve` (default 7420)        |
-| `--no-mouse`        | leave the mouse to the terminal          |
-| `--compact`         | leave out the dashboard                  |
-| `--no-color`        | disable colors (`NO_COLOR` works too)    |
-| `-h`, `--help`      | show help                                |
+The options of `ps` that are used most work as they do there, in the UNIX
+(`-ef`), BSD (`aux`) and long (`--pid=1`) spellings. The man page has the rules
+and all column names.
+
+| Option                  | Meaning                                       |
+|-------------------------|-----------------------------------------------|
+| (none)                  | your processes on the current terminal        |
+| `-e`, `-A`, `--all`     | all processes                                 |
+| `-p`, `--pid LIST`      | these processes; a bare number works too      |
+| `-u`, `U`, `--user LIST`| the processes of these users                  |
+| `a`, `x`                | BSD: of all users; also without a terminal    |
+| `-f`                    | full format                                   |
+| `u`                     | user format, as in `aux`                      |
+| `-o`, `o`, `--format`   | columns of your choice                        |
+| `--sort`, `k LIST`      | sort by columns; `cpu`, `mem`: biggest first  |
+| `--tree`, `--forest`, `f` | show the process tree                       |
+| `-H`                    | tree by indenting only                        |
+| `--live`                | full-screen view, refreshes every second      |
+| `--web`                 | like `--live`, starting in the live web       |
+| `--web-check`           | try what the live web can watch               |
+| `--serve`               | the machine as a 3D city in a browser         |
+| `--anonymous`           | with `--serve`: hide personal details         |
+| `--port PORT`           | port for `--serve` (default 7420)             |
+| `--no-mouse`            | leave the mouse to the terminal               |
+| `--compact`             | leave out the dashboard                       |
+| `--no-color`            | disable colors (`NO_COLOR` works too)         |
+| `-h`, `--help`          | show help                                     |
+
+`-s` used to mean `--sort`. It now means what it means in `ps` (sessions), which
+neops does not do yet, and says so.
+
+### Looks and compatibility
+
+`ps` options choose the processes and columns. Into a pipe or file the output is
+what `ps` prints. On a terminal neops draws a frame and, for `%CPU` and `%MEM`,
+bars; without a choice of columns it shows its own view. `tests/like_ps.rs` runs
+`ps` and neops side by side and compares them; it is skipped where there is no
+`ps` from procps.
 
 ## Task manager
 
@@ -365,12 +387,16 @@ Open files are only visible for your own processes.
 `CPU %` is CPU time divided by the process's lifetime, as in `ps`. In live mode
 it is the usage since the last refresh (100 = one full core). The memory bar is
 relative to the largest process shown. Narrow terminals drop the `TTY` column,
-then `TIME`, then the small bars. In a pipe the list is plain columns without a
-frame or totals.
+then `TIME`, then the small bars. These are neops's own columns; for those of
+`ps` see [Looks and compatibility](#looks-and-compatibility).
 
 ## Layout
 
 - `src/process.rs`: reads the processes from `/proc`
+- `src/args.rs`: the command line, in the spellings of `ps`
+- `src/select.rs`: which processes are listed
+- `src/columns.rs`: the columns of `ps`, their values and the sort order
+- `src/table.rs`: prints those columns, plain or with bars
 - `src/system.rs`: reads CPU and memory usage of the machine
 - `src/ui.rs`: colors, panels, bars and charts
 - `src/dashboard.rs`: the panels with diagrams
@@ -389,10 +415,11 @@ frame or totals.
 - `src/sockets.rs`, `src/files.rs`, `src/services.rs`: network sockets, open
   files and control groups
 - `src/canvas.rs`: free-form drawing for the graph and treemap
-- `src/main.rs`: options, selection and sorting
+- `src/main.rs`: help text and the process list
+- `tests/like_ps.rs`: compares the output with `ps`
 - `man/neops.1`: the man page
 
 ## Not yet done
 
-Most `ps` options are missing, for example selecting by PID or user (`-p`, `-u`),
-custom columns (`-o`) and threads (`-L`).
+Part of `ps` is still missing, such as threads (`-L`) and selecting by name
+(`-C`); see the [roadmap](ROADMAP.md).
