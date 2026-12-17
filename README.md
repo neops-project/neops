@@ -45,7 +45,7 @@ your own computer as the example.
 
 | | |
 |---|---|
-| 📋 **A better `ps`** | bars, colors, a process tree and a small dashboard; plain columns in a pipe |
+| 📋 **A better `ps`** | the options of `ps`, with bars, colors and a small dashboard; plain columns in a pipe |
 | 🎛️ **Task manager** | six tabs: processes, family graph, memory treemap, performance, system map, live web. End, freeze and renice with confirmation |
 | 🕸️ **Live web** | programs, cores, files and other computers as an animated graph, right in the terminal |
 | 🏙️ **3D city** | the machine in a browser: every program a building, traffic moving between them, and the last minutes to replay |
@@ -93,6 +93,8 @@ cargo build --release
 ./target/release/neops --live          # the task manager (? for keys, q quits)
 ./target/release/neops --serve         # the city: open the printed address
 ```
+
+The city needs a browser with WebGL.
 
 ## Install
 
@@ -175,9 +177,10 @@ share.
 
 ## Options
 
-The common options of `ps` work, written the same way (`-ef`, `aux`, `-p1`).
-Into a pipe neops prints exactly what `ps` prints; on a terminal it adds a frame
-and bars.
+The options of `ps` work, written the same way (`-ef`, `aux`, `-p1`). Into a
+pipe neops prints what `ps` prints, so scripts can read it; on a terminal it adds
+a frame and bars. The few differences are listed under `LIMITATIONS` in the man
+page.
 
 ```bash
 neops aux --sort=-%mem          # who uses the memory
@@ -202,7 +205,7 @@ neops auxww                     # command lines in full
 | `-f` | full format |
 | `u` | user format, as in `aux` |
 | `-l`, `-ly`, `l` | long formats |
-| `-o`, `o`, `--format LIST` | columns of your choice |
+| `-o`, `o`, `--format LIST` | columns of your choice, as in `pid,comm:20=NAME` |
 | `c` | program names instead of command lines |
 | `j`, `-j`, `-F`, `v`, `-O LIST` | jobs, extra full, virtual memory, your columns added |
 | `Z`, `--context`, `e`, `L` | security label, environment, list of columns |
@@ -240,14 +243,21 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt
 ```
 
+Where `ps` from procps is installed, `cargo test` also compares the output of
+both on your machine.
+
 The program uses the Rust standard library only; the page is plain JavaScript
 with no build step. A test makes sure the man page lists every option.
 
 ## Limitations
 
-A young project. A few corners of `ps` are still missing, such as the rarer
-`PS_PERSONALITY` manners; see the [roadmap](docs/ROADMAP.md). UDP traffic and Unix sockets are not counted. Flame
-graphs of scripts show the interpreter. Linux only.
+A young project, for Linux only.
+
+- A few corners of `ps` are still missing, such as the rarer `PS_PERSONALITY`
+  manners; see the [roadmap](docs/ROADMAP.md).
+- Dates are in English in every language, where `ps` translates them.
+- The live web does not count UDP traffic or Unix sockets.
+- Flame graphs of scripts show the interpreter.
 
 ## Third-party code
 

@@ -56,8 +56,8 @@ shows the processes of a Linux system. It can be used in four ways:
 Without options it prints your processes on the current terminal, like
 .BR ps (1),
 with bars and, above them, a small dashboard. It takes the options of
-.BR ps (1)
-that are used most, written the same way, such as
+.BR ps (1),
+written the same way, such as
 .B \-ef
 and
 .BR aux .
@@ -246,27 +246,17 @@ Virtual memory: PID, TTY, STAT, TIME, MAJFL, TRS, DRS, RSS, %MEM and COMMAND.
 .TP
 .BR \-O ", " O " \fILIST\fR"
 PID, then your columns, then S, TTY, TIME and COMMAND.
+BSD's
+.B O
+does this when it is given the names of columns; given one\-letter keys it
+sorts instead, see
+.BR "Order and tree" .
 .TP
 .BR Z ", " \-Z ", " \-M
 Put the security label in front.
 .TP
 .B \-\-context
 PID, CONTEXT and COMMAND.
-.PP
-As in
-.BR ps ,
-a command line that makes no sense this way is read again with every dash taken
-for BSD's, if all of its short options have one. So
-.B \-aux
-means
-.BR aux ,
-and in
-.B "\-f \-o pid"
-the
-.B \-f
-draws the tree, as
-.B f
-does.
 .TP
 .B e
 Show the environment behind each command, where you may see it.
@@ -313,6 +303,21 @@ or
 changes how time and command are shown, and beside
 .B \-f
 adds STAT.
+.PP
+As in
+.BR ps ,
+a command line that makes no sense this way is read again with every dash taken
+for BSD's, if all of its short options have one. So
+.B \-aux
+means
+.BR aux ,
+and in
+.B "\-f \-o pid"
+the
+.B \-f
+draws the tree, as
+.B f
+does.
 .
 .SS Threads
 .TP
@@ -371,7 +376,8 @@ The words
 .B cpu
 and
 .B mem
-put the biggest first. Without this, processes are in the order of their numbers.
+put the biggest first. Words are compared by the rules of the language. Without
+this, processes are in the order of their numbers.
 .TP
 .BI O [\-] KEYS
 BSD style, one letter for each key, as in
@@ -379,7 +385,7 @@ BSD style, one letter for each key, as in
 .BR p " PID, " P " parent, " g " group, " G " terminal group, " o " session, " u " user name, " U " user number, " c " command, " C " processor use, " k " processor time, " T " start, " r " or " R " resident memory, " v " virtual size, " s " size in pages, " m " and " M " page faults, " f " flags, " t " terminal, " y " priority."
 A
 .B \-
-turns the first key around. Words are compared by the rules of the language.
+turns the first key around.
 .BR j ", " J ", " n ", " N " and " S
 are taken and do not sort. When
 .B O
@@ -402,11 +408,13 @@ indenting without drawing branches.
 .SS Other ways to look
 .TP
 .B \-\-live
-Start the interactive task manager. It starts with all processes unless
-.B \-p
-or
-.B \-u
-name some. See
+Start the interactive task manager. It starts with all processes unless an
+option narrows the choice, such as
+.BR \-p ", " \-u " or " \-C .
+It has its own columns, so options that choose columns are refused, and it sorts
+only by
+.BR pid ", " cpu " or " mem .
+See
 .BR "TASK MANAGER" .
 .TP
 .B \-\-web
@@ -422,7 +430,8 @@ and exit. Useful with
 .TP
 .B \-\-serve
 Serve the city to a web browser. Prints the address to open and runs until
-interrupted with Ctrl+C. See
+interrupted with Ctrl+C. It shows the whole machine, so it takes no option that
+chooses processes, columns or their order. See
 .BR "THE CITY" .
 .TP
 .B \-\-anonymous
@@ -460,7 +469,7 @@ and
 .BR \-\-sort .
 .TP
 .B pid ppid pgid sid lwp tid
-Numbers of the process, its parent, group, session and first thread. Also as pgrp, sess, session and spid.
+Numbers of the process, its parent, group, session and thread. Also as pgrp, sess, session and spid.
 .TP
 .B user ruser uid ruid
 Who it runs as, and who started it, by name or number. Also as euser, uname and euid.
@@ -582,6 +591,8 @@ Other names and forms of what is above.
 The output is what
 .BR ps (1)
 prints: the same columns, headers and widths, without colors, frames or bars.
+The exceptions are under
+.BR LIMITATIONS .
 Scripts written for
 .B ps
 can read it.
@@ -631,12 +642,15 @@ Terminal, if it has one.
 The command line.
 .PP
 On a narrow terminal the
-.B TTY
-column is dropped first, then
+.BR NI " and " TTY
+columns are dropped first, then
 .BR TIME ,
 then the small bars.
 .PP
-The dashboard appears in terminals at least 72 columns wide. Its
+The dashboard appears in terminals at least 72 columns wide, unless processes
+are chosen by a list or
+.B \-\-compact
+is given. Its
 .B pressure
 bars show the share of the last ten seconds in which some task had to wait for
 processor, memory or drive
@@ -937,9 +951,14 @@ every single dash is read as BSD's and
 repeats the header. With
 .BR linux ,
 .B \-f
-heads its first column USER. Other values are passed over, as is every value of
+heads its first column USER. Other values are passed over.
+.B CMD_ENV
+counts only where
 .B PS_PERSONALITY
-beside the ones named here.
+is not set.
+.TP
+.BR LANG ", " LC_ALL ", " LC_CTYPE ", " LC_COLLATE
+Whether text beyond ASCII is shown, and the order in which words are sorted.
 .TP
 .B I_WANT_A_BROKEN_PS
 Like
@@ -1060,7 +1079,14 @@ and the columns that test
 .B ps
 itself are still missing;
 .I docs/ROADMAP.md
-lists them. User and group names come from
+in the source lists them. Dates are written in English and numbers with a point
+in every language, while
+.B ps
+translates the dates of columns such as
+.BR lstart " and " start ,
+and may write a comma in
+.BR cuu " and " cuc .
+User and group names come from
 .I /etc/passwd
 and
 .IR /etc/group
