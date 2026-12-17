@@ -8,8 +8,7 @@ something central.
 
 ## What neops has today
 
-Phases 1 to 3, what people type every day, in regular use and now and then, are
-done.
+All four phases, from what people type every day to the rare options, are done.
 `tests/like_ps.rs` compares these with `ps` on the same machine.
 
 | `ps` | neops | |
@@ -39,17 +38,22 @@ done.
 | `L` | same idea | lists the names neops knows |
 | `-V`, `--version`, `--help` topics | same spellings | neops's own text |
 | `-aux`, `-f -o …` read again as BSD | same | |
+| `s`, `X` | same | |
+| `--signames` | same layout | neops names the signals correctly, procps-ng 4.0.4 does not |
+| `-q`, `q`, `--quick-pid` | same | |
+| `-c`, `S`, `--cumulative`, `n`, `g` | same | |
+| `-D`, `--date-format`, `--rows`, `--lines` | same | |
+| `PS_FORMAT`, `COLUMNS`, `LINES`, `LIBPROC_HIDE_KERNEL` | same | |
+| `PS_PERSONALITY`, `CMD_ENV` | `bsd`, `old`, `linux` | the other manners are passed over |
 
 In a pipe the output matches `ps`; on a terminal neops adds a frame and bars.
 `-s` no longer stands for `--sort`.
 
-## Phase 4: rare
+## Still open
 
-| # | Feature | What it needs | Size |
-|--:|---|---|:-:|
-| 25 | Signal and register formats | `s`, `X`, `--signames` | M |
-| 26 | Small switches | `-q`/`--quick-pid`, `S`/`--cumulative`, `-D`, `--rows`/`--lines`, `n`, `-c`, `g` | M |
-| 27 | Settings from the environment | `PS_FORMAT`, `COLUMNS`, `LINES`, the personality variables | S |
+- Sorting with the BSD `O` (`ps O +rss`); `--sort` and `k` do the same.
+- The other manners of `PS_PERSONALITY`, such as `digital` and `sunos4`.
+- The rest of `ps L`, group 4 below.
 
 ## Columns for `-o`
 

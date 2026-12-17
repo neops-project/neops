@@ -33,6 +33,22 @@ pub struct Options {
     pub label: bool,
     /// `e`: the environment behind each command.
     pub environment: bool,
+    /// `-c`: the scheduling class in place of niceness.
+    pub class: bool,
+    /// `S`, `--cumulative`: with what ended children used.
+    pub cumulative: bool,
+    /// `n`: users and groups by number.
+    pub numeric: bool,
+    /// `--signames`
+    pub signal_names: bool,
+    /// `-D`, `--date-format`
+    pub date_format: Option<String>,
+    /// `--rows`, `--lines`: the height of a page.
+    pub rows: Option<usize>,
+    /// Something to tell about the settings, without stopping.
+    pub warning: Option<String>,
+    /// The `linux` manner of `ps`.
+    pub linux: bool,
     /// `L`: list the columns there are.
     pub list_columns: bool,
     pub version: bool,
@@ -70,6 +86,14 @@ impl Default for Options {
             extra: false,
             label: false,
             environment: false,
+            class: false,
+            cumulative: false,
+            numeric: false,
+            signal_names: false,
+            date_format: None,
+            rows: None,
+            warning: None,
+            linux: false,
             list_columns: false,
             version: false,
             topic: String::new(),
@@ -102,10 +126,28 @@ impl Options {
     /// The columns of a `ps` format, with what other options change about them.
     pub fn columns(&self) -> Vec<Column> {
         let format = self.format.clone().unwrap_or(Format::Default);
-        let mut columns = format.columns();
-        if matches!(format, Format::Custom(_)) {
-            return columns;
+        let mut columns = match &format {
+            Format::Custom(columns) => columns.clone(),
+            format => self.changed(format),
+        };
+        for column in &mut columns {
+            match column.key {
+                Key::User | Key::Ruser | Key::Group | Key::Rgroup | Key::Wchan if self.numeric => {
+                    column.right = true;
+                }
+                key if self.signal_names && columns::is_signals(key) => {
+                    column.width = column.width.max(27);
+                    column.right = false;
+                }
+                _ => {}
+            }
         }
+        columns
+    }
+
+    fn changed(&self, format: &Format) -> Vec<Column> {
+        let format = format.clone();
+        let mut columns = format.columns();
         let long = matches!(format, Format::Long { .. });
         // A BSD option beside `-f` or `-l` changes how `ps` shows time and
         // command.
@@ -164,11 +206,40 @@ impl Options {
                 _ => {}
             }
         }
+        if self.class {
+            add_class(&mut columns, matches!(format, Format::BsdLong) || long);
+        }
+        if self.linux && format == Format::Full {
+            columns[0].header = "USER".to_string();
+        }
         if self.label {
             columns.splice(0..0, Column::named("label"));
         }
         columns
     }
+}
+
+/// `-c`: CLS and PRI take the place of C and niceness.
+fn add_class(columns: &mut Vec<Column>, long: bool) {
+    let priority = |c: &Column| matches!(c.key, Key::Opri | Key::Priority);
+    columns.retain(|c| !matches!(c.key, Key::C | Key::Nice));
+    // In the long formats they stand where the priority was.
+    let mut at = columns.iter().position(priority).filter(|_| long);
+    columns.retain(|c| !(long && priority(c)));
+    if at.is_none() {
+        // Else behind the numbers that say which process and thread it is.
+        let numbers = |c: &Column| {
+            matches!(
+                c.key,
+                Key::Pid | Key::Ppid | Key::Tid | Key::Pgid | Key::Sid | Key::Nlwp
+            )
+        };
+        at = columns.iter().rposition(numbers).map(|last| last + 1);
+    }
+    // `-c` puts the class to the left, unlike `-o cls`.
+    let class = ["class", "pri"].into_iter().filter_map(Column::named);
+    let at = at.unwrap_or(0).min(columns.len());
+    columns.splice(at..at, class);
 }
 
 /// Puts the column called `name` behind the one that shows `after`.
@@ -177,15 +248,6 @@ fn insert(columns: &mut Vec<Column>, name: &str, after: Key) {
     if let (Some(at), Some(column)) = (at, Column::named(name)) {
         columns.insert(at + 1, column);
     }
-}
-
-/// Options of `ps` that neops knows about but does not have yet.
-const LATER_SHORT: &str = "qSDcn";
-const LATER_BSD: &str = "gsXSn";
-const LATER_LONG: [&str; 5] = ["cumulative", "rows", "lines", "quick-pid", "signames"];
-
-fn later(option: &str) -> String {
-    format!("neops does not support '{option}' yet (see docs/ROADMAP.md)")
 }
 
 /// The items of a list that is separated by commas or blanks.
@@ -199,6 +261,7 @@ struct Parser<'a> {
     /// The users and groups there are, by name.
     users: &'a dyn Fn(&str) -> Option<u32>,
     groups: &'a dyn Fn(&str) -> Option<u32>,
+    setting: &'a dyn Fn(&str) -> Option<String>,
     custom: Vec<Column>,
     /// `-O` and `O`: columns beside the usual ones.
     preloaded: Vec<Column>,
@@ -207,6 +270,10 @@ struct Parser<'a> {
     bsd_jobs: bool,
     memory: bool,
     context: bool,
+    signals: bool,
+    registers: bool,
+    /// How `ps` was told to read the dashes.
+    dashes: Dashes,
     full: bool,
     user_format: bool,
     /// `-l`, `-y` and `l`.
@@ -316,6 +383,23 @@ impl Parser<'_> {
 
     fn sessions(&mut self, list: &str) -> Result<(), String> {
         self.options.select.sessions.extend(numbers(list)?);
+        Ok(())
+    }
+
+    /// `-q`, `q` and `--quick-pid`.
+    fn quick(&mut self, list: &str) -> Result<(), String> {
+        if self.options.select.quick.is_some() {
+            return Err("q/-q/--quick-pid can only be used once".into());
+        }
+        self.options.select.quick = Some(numbers(list)?);
+        Ok(())
+    }
+
+    fn date_format(&mut self, format: &str) -> Result<(), String> {
+        if format.is_empty() {
+            return Err("date format must follow -D".into());
+        }
+        self.options.date_format = Some(format!("{format}\0"));
         Ok(())
     }
 
@@ -430,7 +514,21 @@ impl Parser<'_> {
                 let columns = columns.filter(|&n| n > 0);
                 o.width = Width::Columns(columns.ok_or("--width needs a number of columns")?);
             }
-            _ if LATER_LONG.contains(&name) => return Err(later(&format!("--{name}"))),
+            "cumulative" => o.cumulative = true,
+            "signames" => o.signal_names = true,
+            "quick-pid" => {
+                let list = value("a list of process IDs")?;
+                self.quick(&list)?;
+            }
+            "rows" | "lines" => {
+                let rows = value("a number of rows")?.parse().ok();
+                let rows = rows.filter(|&n| n > 0);
+                o.rows = Some(rows.ok_or("number of rows must follow --rows or --lines")?);
+            }
+            "date-format" => {
+                let format = value("a date format")?;
+                self.date_format(&format)?;
+            }
             _ => return Err(format!("unknown option '--{name}'")),
         }
         Ok(())
@@ -485,7 +583,9 @@ impl Parser<'_> {
                 // These mean the same with a dash as without.
                 'r' | 'x' | 'v' => self.bsd_flag(flag),
                 'h' => self.options.help = true,
-                _ if LATER_SHORT.contains(flag) => return Err(later(&format!("-{flag}"))),
+                'c' => self.options.class = true,
+                'q' => return self.quick(&value("a list of process IDs")?),
+                'D' => return self.date_format(&value("a date format")?),
                 _ => return Err(format!("unknown option '-{flag}'")),
             }
         }
@@ -526,7 +626,17 @@ impl Parser<'_> {
                 'l' => self.bsd_long = true,
                 'f' => self.options.tree = Tree::Branches,
                 'c' => self.options.true_names = true,
+                // In the BSD manner `h` repeats the header.
+                'h' if self.dashes == Dashes::AlwaysBsd => {
+                    self.options.headers = Headers::Repeat;
+                }
                 'h' => self.options.headers = Headers::Never,
+                's' => self.signals = true,
+                'X' => self.registers = true,
+                'S' => self.options.cumulative = true,
+                'n' => self.options.numeric = true,
+                'g' => self.options.select.usual_too = true,
+                'q' => return self.quick(&value("a list of process IDs")?),
                 'H' => self.as_processes = true,
                 'm' => self.under_processes = true,
                 'w' => self.wide = self.wide.saturating_add(1),
@@ -546,7 +656,6 @@ impl Parser<'_> {
                 'U' => return self.user_list(&value("a list of users")?),
                 'o' => return self.format(&value("a list of columns")?),
                 'k' => return self.sort(&value("a list of columns")?),
-                _ if LATER_BSD.contains(flag) => return Err(later(&flag.to_string())),
                 _ => return Err(unknown()),
             }
         }
@@ -585,6 +694,45 @@ impl Parser<'_> {
         Ok(())
     }
 
+    /// `PS_FORMAT`: the columns to show where no option chooses any.
+    fn default_format(&mut self) -> Result<(), String> {
+        let Some(list) = (self.setting)("PS_FORMAT").filter(|list| !list.is_empty()) else {
+            return Ok(());
+        };
+        match self.format(&list) {
+            Ok(()) => {
+                let columns = std::mem::take(&mut self.custom);
+                self.options.format = Some(Format::Custom(columns));
+            }
+            Err(error) => {
+                self.options.warning = Some(format!("$PS_FORMAT ignored. ({error})"));
+            }
+        }
+        Ok(())
+    }
+
+    /// What `-q` cannot be combined with.
+    fn check_quick(&self) -> Result<(), String> {
+        let o = &self.options;
+        if o.select.quick.is_none() {
+            return Ok(());
+        }
+        let refused = |why: &str| Err(format!("q/-q/--quick-pid {why}"));
+        if o.select.has_lists() {
+            return refused("cannot be combined with other selection options");
+        }
+        if o.select.negate {
+            return refused("cannot be used together with negation switches");
+        }
+        if !o.order.is_empty() {
+            return refused("cannot be used together with sort options");
+        }
+        if o.tree != Tree::None {
+            return refused("cannot be used together with forest type listings");
+        }
+        Ok(())
+    }
+
     /// Settles what depends on all arguments together.
     fn finish(mut self) -> Result<Options, String> {
         self.settle_threads()?;
@@ -604,6 +752,8 @@ impl Parser<'_> {
             (Width::Screen, 2..) => Width::Unlimited,
             (width, _) => width,
         };
+        self.check_quick()?;
+        let o = &mut self.options;
         // Each of these chooses the columns; only `-fl` go together.
         let formats = [
             self.user_format,
@@ -611,16 +761,30 @@ impl Parser<'_> {
             self.bsd_jobs,
             self.memory,
             self.context,
+            self.signals,
+            self.registers,
             self.long || self.full,
         ];
         let chosen = formats.iter().filter(|&&chosen| chosen).count();
-        let modifiers = o.jobs || o.label;
+        let modifiers = o.jobs || o.label || o.class;
         let changes_ps_output = o.threads != Threads::None
             || o.headers != Headers::Once
             || o.width != Width::Screen
             || o.true_names
             || o.environment
+            || o.cumulative
+            || o.numeric
+            || o.signal_names
+            || o.date_format.is_some()
+            || o.rows.is_some()
+            || o.select.quick.is_some()
             || modifiers;
+        // `ps` has no place for the priority of `-c` in these.
+        let without_priority =
+            self.user_format || self.bsd_jobs || self.memory || self.signals || self.registers;
+        if o.class && without_priority {
+            return Err(conflict.into());
+        }
         o.format = if !self.custom.is_empty() || !self.preloaded.is_empty() {
             if self.full
                 || self.user_format
@@ -628,6 +792,8 @@ impl Parser<'_> {
                 || self.bsd_jobs
                 || self.memory
                 || self.context
+                || self.signals
+                || self.registers
                 || self.long
             {
                 return Err(conflict.into());
@@ -636,19 +802,19 @@ impl Parser<'_> {
                 return Err("can not use output modifiers with user-defined output".into());
             }
             let columns = if self.preloaded.is_empty() {
-                self.custom
+                std::mem::take(&mut self.custom)
             } else {
                 // `O` shows the name of the program only.
                 let command = if self.bsd_preload { "comm" } else { "args" };
                 let named = |name| Column::named(name);
                 let mut columns: Vec<Column> = named("pid").into_iter().collect();
-                columns.extend(self.preloaded);
+                columns.append(&mut self.preloaded);
                 columns.extend(
                     ["state", "tname", "time", command]
                         .into_iter()
                         .filter_map(named),
                 );
-                columns.extend(self.custom);
+                columns.append(&mut self.custom);
                 columns
             };
             Some(Format::Custom(columns))
@@ -671,6 +837,10 @@ impl Parser<'_> {
             Some(Format::Memory)
         } else if self.context {
             Some(Format::Context)
+        } else if self.signals {
+            Some(Format::Signals)
+        } else if self.registers {
+            Some(Format::Registers)
         } else if o.select.bsd {
             Some(Format::BsdDefault)
         } else if changes_ps_output {
@@ -680,6 +850,14 @@ impl Parser<'_> {
             None
         };
 
+        let plain = matches!(
+            o.format,
+            None | Some(Format::Default) | Some(Format::BsdDefault)
+        );
+        if plain && !modifiers && !(o.live || o.serve || o.web_check) {
+            self.default_format()?;
+        }
+        let o = &mut self.options;
         // Better to stop than to let someone believe that names are hidden.
         if o.anonymous && !o.serve {
             return Err("--anonymous only works with --serve".to_string());
@@ -709,43 +887,69 @@ impl Parser<'_> {
     }
 }
 
-/// Reads the arguments. `users` gives the id of a user name.
-pub fn parse(
-    args: impl Iterator<Item = String>,
-    users: &dyn Fn(&str) -> Option<u32>,
-    groups: &dyn Fn(&str) -> Option<u32>,
-) -> Result<Options, String> {
+/// What single dashes mean.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Dashes {
+    Unix,
+    /// Read once more as BSD's, after they made no sense.
+    BsdAgain,
+    /// The user's `ps` is set to the BSD manner.
+    AlwaysBsd,
+}
+
+/// What the program knows of the system it runs on.
+pub struct Lookup<'a> {
+    /// The id of a user and of a group name.
+    pub users: &'a dyn Fn(&str) -> Option<u32>,
+    pub groups: &'a dyn Fn(&str) -> Option<u32>,
+    /// An environment variable.
+    pub setting: &'a dyn Fn(&str) -> Option<String>,
+}
+
+/// Reads the arguments, and what `ps` reads from the environment.
+pub fn parse(args: impl Iterator<Item = String>, lookup: &Lookup) -> Result<Options, String> {
     let args: Vec<String> = args.collect();
-    match read_arguments(args.clone(), users, groups, false) {
+    let setting = lookup.setting;
+    let personality = setting("PS_PERSONALITY").or_else(|| setting("CMD_ENV"));
+    let personality = personality.unwrap_or_default();
+    let old = setting("I_WANT_A_BROKEN_PS").is_some();
+    if old || personality == "bsd" || personality == "old" {
+        return read_arguments(args, lookup, Dashes::AlwaysBsd);
+    }
+    let read = match read_arguments(args.clone(), lookup, Dashes::Unix) {
         // As `ps` does with what it cannot make sense of, such as `-aux` or
         // `-f -o pid`: read it all again, taking every dash for BSD's. That
         // fails too if any option had no dash to begin with.
-        Err(error) if !error.starts_with("neops does not support") => {
+        Err(error) if !error.starts_with("q/-q") => {
             // `L` and `V` of BSD stand alone.
-            let again = read_arguments(args, users, groups, true).ok();
+            let again = read_arguments(args, lookup, Dashes::BsdAgain).ok();
             again.filter(|o| !o.list_columns && !o.version).ok_or(error)
         }
         read => read,
-    }
+    };
+    read.map(|mut options| {
+        // This manner heads the column of `-f` differently.
+        options.linux = personality == "linux";
+        options
+    })
 }
 
-fn read_arguments(
-    args: Vec<String>,
-    users: &dyn Fn(&str) -> Option<u32>,
-    groups: &dyn Fn(&str) -> Option<u32>,
-    all_bsd: bool,
-) -> Result<Options, String> {
+fn read_arguments(args: Vec<String>, lookup: &Lookup, dashes: Dashes) -> Result<Options, String> {
     let mut args: VecDeque<String> = args.into();
     let mut parser = Parser {
         options: Options::default(),
-        users,
-        groups,
+        users: lookup.users,
+        groups: lookup.groups,
+        setting: lookup.setting,
         custom: Vec::new(),
         preloaded: Vec::new(),
         bsd_preload: false,
         bsd_jobs: false,
         memory: false,
         context: false,
+        signals: false,
+        registers: false,
+        dashes,
         full: false,
         user_format: false,
         long: false,
@@ -757,6 +961,7 @@ fn read_arguments(
         under_processes: false,
         wide: 0,
     };
+    parser.options.select.bsd = dashes == Dashes::AlwaysBsd;
     while let Some(arg) = args.pop_front() {
         if let Some(long) = arg.strip_prefix("--") {
             let (name, value) = match long.split_once('=') {
@@ -765,12 +970,12 @@ fn read_arguments(
             };
             parser.long(name, value, &mut args)?;
         } else if let Some(flags) = arg.strip_prefix('-').filter(|f| !f.is_empty()) {
-            if all_bsd {
-                parser.bsd(flags, &mut args)?;
-            } else {
+            if dashes == Dashes::Unix {
                 parser.unix(flags, &mut args)?;
+            } else {
+                parser.bsd(flags, &mut args)?;
             }
-        } else if all_bsd {
+        } else if dashes == Dashes::BsdAgain {
             return Err("unsupported option".into());
         } else {
             parser.bsd(&arg, &mut args)?;
@@ -784,9 +989,23 @@ mod tests {
     use super::*;
 
     fn read(line: &str) -> Result<Options, String> {
+        read_with(line, &[])
+    }
+
+    /// As with these environment variables set.
+    fn read_with(line: &str, settings: &[(&str, &str)]) -> Result<Options, String> {
         let users = |name: &str| (name == "alice").then_some(1000);
         let groups = |name: &str| (name == "staff").then_some(50);
-        parse(line.split_whitespace().map(str::to_string), &users, &groups)
+        let setting = |name: &str| {
+            let found = settings.iter().find(|s| s.0 == name);
+            found.map(|s| s.1.to_string())
+        };
+        let lookup = Lookup {
+            users: &users,
+            groups: &groups,
+            setting: &setting,
+        };
+        parse(line.split_whitespace().map(str::to_string), &lookup)
     }
 
     fn headers(options: &Options) -> Vec<String> {
@@ -820,7 +1039,6 @@ mod tests {
                 .map(|f| f.columns().len()),
             Some(2)
         );
-        assert_eq!(read("-ec").unwrap_err(), later("-c"));
         assert_eq!(read("-eH").unwrap().tree, Tree::Indented);
         assert_eq!(read("auxf").unwrap().tree, Tree::Branches);
     }
@@ -926,6 +1144,63 @@ mod tests {
             assert_eq!(read(line).unwrap().tree, Tree::Branches, "{line}");
         }
         assert_eq!(read("-ef").unwrap().tree, Tree::None);
+    }
+
+    #[test]
+    fn reads_the_rare_options() {
+        let h = |line: &str| headers(&read(line).unwrap());
+        assert_eq!(h("-c"), ["PID", "CLS", "PRI", "TTY", "TIME", "CMD"]);
+        assert_eq!(
+            h("-ef -c"),
+            ["UID", "PID", "PPID", "CLS", "PRI", "STIME", "TTY", "TIME", "CMD"]
+        );
+        assert_eq!(
+            h("-c -L -f")[3..7],
+            ["LWP", "NLWP", "CLS", "PRI"].map(String::from)
+        );
+        assert_eq!(
+            h("-ly -c"),
+            ["S", "UID", "PID", "PPID", "CLS", "PRI", "RSS", "SZ", "WCHAN", "TTY", "TIME", "CMD"]
+        );
+        assert_eq!(h("s")[..3], ["UID", "PID", "PENDING"].map(String::from));
+        assert_eq!(h("X")[1..4], ["STACKP", "ESP", "EIP"].map(String::from));
+
+        let o = read("-q 3,1 -p 2");
+        assert!(o.unwrap_err().contains("other selection options"));
+        assert_eq!(read("-q 3,1").unwrap().select.quick, Some(vec![3, 1]));
+        assert_eq!(read("q5").unwrap().select.quick, Some(vec![5]));
+        assert!(read("S").unwrap().cumulative && read("--cumulative").unwrap().cumulative);
+        assert!(read("n").unwrap().numeric && read("-n").unwrap().numeric);
+        assert!(read("g").unwrap().select.usual_too);
+        assert!(read("--signames s").unwrap().signal_names);
+        assert_eq!(read("-D %F").unwrap().date_format.as_deref(), Some("%F\0"));
+        assert_eq!(read("--rows 5 --headers").unwrap().rows, Some(5));
+    }
+
+    #[test]
+    fn reads_the_settings_of_ps() {
+        let format = [("PS_FORMAT", "pid,comm")];
+        for line in ["", "-e", "f", "-L"] {
+            let o = read_with(line, &format).unwrap();
+            assert_eq!(headers(&o), ["PID", "COMMAND"], "{line}");
+        }
+        for line in ["-f", "u", "-j", "-c", "-o user"] {
+            let o = read_with(line, &format).unwrap();
+            assert_ne!(headers(&o), ["PID", "COMMAND"], "{line}");
+        }
+        let o = read_with("", &[("PS_FORMAT", "bogus")]).unwrap();
+        assert!(o.warning.unwrap().contains("bogus") && o.format.is_none());
+
+        let bsd = [("PS_PERSONALITY", "bsd")];
+        let o = read_with("-ef", &bsd).unwrap();
+        assert!(o.environment && o.tree == Tree::Branches && !o.select.all);
+        assert_eq!(read_with("h", &bsd).unwrap().headers, Headers::Repeat);
+        assert_eq!(
+            headers(&read_with("", &bsd).unwrap()),
+            ["PID", "TTY", "STAT", "TIME", "COMMAND"]
+        );
+        let linux = read_with("-f", &[("CMD_ENV", "linux")]).unwrap();
+        assert_eq!(headers(&linux)[0], "USER");
     }
 
     #[test]

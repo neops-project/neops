@@ -41,6 +41,10 @@ pub struct Selection {
     pub bsd: bool,
     /// `a`: the processes of all users, not only one's own.
     pub any_user: bool,
+    /// `g`: the usual ones too, even where processes are named.
+    pub usual_too: bool,
+    /// `-q`: exactly these, in this order.
+    pub quick: Option<Vec<u32>>,
     /// `x`: also those without a terminal.
     pub any_tty: bool,
 }
@@ -68,6 +72,7 @@ impl Selection {
             || self.not_leaders_with_tty
             || self.running
             || self.negate
+            || self.quick.is_some()
     }
 
     /// Whether `p` is listed. `own` is the user and terminal of neops.
@@ -100,7 +105,7 @@ impl Selection {
             (false, false) => {}
         }
         // What names processes replaces the usual choice; `a` and `x` add to it.
-        if self.has_lists() && !self.any_user && !self.any_tty {
+        if self.has_lists() && !self.any_user && !self.any_tty && !self.usual_too {
             return listed;
         }
         let usual = if self.bsd {
@@ -113,6 +118,17 @@ impl Selection {
 
     /// Keeps the selected ones of all processes.
     pub fn apply(&self, processes: &mut Vec<Process>) {
+        if let Some(quick) = &self.quick {
+            let found = |pid: &u32| processes.iter().find(|p| p.pid == *pid);
+            let running = |p: &&Process| !self.running || p.state == 'R';
+            *processes = quick
+                .iter()
+                .filter_map(found)
+                .filter(running)
+                .cloned()
+                .collect();
+            return;
+        }
         let own_pid = std::process::id();
         let own = processes
             .iter()

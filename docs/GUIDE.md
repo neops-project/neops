@@ -37,6 +37,8 @@ and all column names.
 | `c`                     | program names instead of command lines        |
 | `j`, `-j`, `-F`, `v`, `-O` | jobs, extra full, memory, added columns     |
 | `Z`, `--context`, `e`, `L` | security label, environment, column names  |
+| `s`, `X`, `-c`, `--signames` | signals, registers, scheduling class     |
+| `-q`, `S`, `n`, `g`, `-D` | just these; with ended children; by number  |
 | `-L`, `-T`, `H`, `m`    | threads                                       |
 | `--no-headers`, `h`     | no header line                                |
 | `--headers`             | the header on every page                      |
@@ -434,5 +436,5 @@ then `TIME`, then the small bars. These are neops's own columns; for those of
 
 ## Not yet done
 
-The rare parts of `ps` are still missing, such as the signal format (`s`), `-c`
-and `-q`; see the [roadmap](ROADMAP.md).
+A few corners of `ps` are still missing, such as sorting with `O` and some rare
+columns; see the [roadmap](ROADMAP.md).

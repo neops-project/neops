@@ -154,8 +154,11 @@ mod tests {
     #[test]
     fn lowers_the_priority() {
         let (mut child, target) = sleeper();
-        set_nice(&target, 10).unwrap();
-        assert_eq!(read_process(child.id(), 0.0).unwrap().nice, 10);
+        // Only lowering is allowed to everyone, and the tests may already run
+        // at a low priority.
+        let lower = (read_process(child.id(), 0.0).unwrap().nice + 5).min(19);
+        set_nice(&target, lower).unwrap();
+        assert_eq!(read_process(child.id(), 0.0).unwrap().nice, lower);
         child.kill().unwrap();
         child.wait().unwrap();
     }

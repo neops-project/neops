@@ -177,6 +177,13 @@ also leaves out those without a terminal.
 .B r
 Of the chosen processes, only those that are running.
 .TP
+.B g
+The usual processes too, where others are named.
+.TP
+.BR \-q ", " q ", " \-\-quick\-pid " \fILIST\fR"
+Just these processes, in this order. It goes with no other choice of processes,
+no sorting and no tree.
+.TP
 .BR \-N ", " \-\-deselect
 All the processes that the other options would not list.
 .
@@ -258,6 +265,30 @@ does.
 .B e
 Show the environment behind each command, where you may see it.
 .TP
+.BR s ", " X
+Signals: UID, PID, PENDING, BLOCKED, IGNORED, CAUGHT, STAT, TTY, TIME and
+COMMAND. Registers: PID, STACKP, ESP, EIP, TMOUT, ALARM and the same four.
+.TP
+.B \-c
+CLS and PRI, the scheduling class and priority, in place of C and NI.
+.TP
+.BR S ", " \-\-cumulative
+Count what ended children used for their parent, in %CPU, C and the time of the
+BSD formats.
+.TP
+.B n
+Users and groups by number.
+.TP
+.B \-\-signames
+Show signals by name. A list that does not fit ends in
+.BR + .
+.TP
+.BR \-D ", " \-\-date\-format " \fIFORMAT\fR"
+How to write
+.BR lstart ,
+as for
+.BR strftime (3).
+.TP
 .B L
 List the names that
 .B \-o
@@ -318,6 +349,10 @@ never cut a line. Into a pipe lines are not cut anyway.
 Cut lines at
 .I N
 characters.
+.TP
+.BR \-\-rows ", " \-\-lines " \fIN\fR"
+The height of a page for
+.BR \-\-headers .
 .
 .SS Order and tree
 .TP
@@ -467,6 +502,18 @@ Size of the program's own code and of everything else, in KiB.
 .TP
 .B label context
 What the security module of the system calls the process.
+.TP
+.B cls sched rtprio
+Scheduling class by name and by number, and the real\-time priority. Also as class and policy.
+.TP
+.B pending blocked ignored caught
+Signals waiting, held back, passed over and handled. Also as sig and sig_pend, sigmask and sig_block, sigignore and sig_ignore, sigcatch and sig_catch.
+.TP
+.B stackp esp eip
+Where the stack begins, and where stack and program are now.
+.TP
+.B tmout alarm
+Always a dash; Linux has nothing to put there.
 .
 .SH OUTPUT
 .SS Into a pipe or a file
@@ -810,6 +857,35 @@ program called after a client, is shown. Look at what you are about to share.
 .B NO_COLOR
 If set, no colors are used.
 .TP
+.B PS_FORMAT
+The columns, as for
+.BR \-o ,
+where no option chooses any.
+.TP
+.BR COLUMNS ", " LINES
+Width and height of the screen.
+.TP
+.BR PS_PERSONALITY ", " CMD_ENV
+With
+.B bsd
+or
+.BR old ,
+every single dash is read as BSD's and
+.B h
+repeats the header. With
+.BR linux ,
+.B \-f
+heads its first column USER. Other values are passed over, as is every value of
+.B PS_PERSONALITY
+beside the ones named here.
+.TP
+.B I_WANT_A_BROKEN_PS
+Like
+.BR PS_PERSONALITY=old .
+.TP
+.B LIBPROC_HIDE_KERNEL
+If set, the threads of the kernel are not listed.
+.TP
 .B SUDO_UID
 Set by
 .BR sudo (8).
@@ -914,29 +990,35 @@ neops \-\-serve \-\-anonymous
 .RE
 .
 .SH LIMITATIONS
-Linux only. Part of
-.BR ps (1)
-is still missing, such as the signal and register formats,
-.B \-c
-and
-.BR \-q ;
+Linux only. Of
+.BR ps (1),
+sorting with
+.BR O ,
+the other manners of
+.B PS_PERSONALITY
+and some rare columns of
+.B "ps L"
+are still missing;
 .I docs/ROADMAP.md
-lists it all. User and group names come from
+lists them. User and group names come from
 .I /etc/passwd
 and
 .IR /etc/group
 only. UDP traffic and Unix sockets are not counted by the live web. Flame
 graphs of scripts show the interpreter, not the functions of the script.
 .PP
-In one case
+In two cases
 .B neops
-differs on purpose: with
+differs on purpose. Some versions of
+.B ps
+give signals the wrong names with
+.BR \-\-signames ;
+.B neops
+names those that are set. And with
 .B \-\-sort
 and
 .BR \-L ", " \-T " or " m ,
-some versions of
-.B ps
-leave out the threads;
+some versions leave out the threads;
 .B neops
 lists them.
 .PP

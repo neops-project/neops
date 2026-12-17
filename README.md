@@ -206,6 +206,8 @@ neops auxww                     # command lines in full
 | `c` | program names instead of command lines |
 | `j`, `-j`, `-F`, `v`, `-O LIST` | jobs, extra full, virtual memory, your columns added |
 | `Z`, `--context`, `e`, `L` | security label, environment, list of columns |
+| `s`, `X`, `-c`, `--signames` | signals, registers, scheduling class |
+| `-q`, `S`, `n`, `g`, `-D`, `--rows` | just these; with ended children; by number; and more |
 | `-L`, `-T`, `H`, `m` | threads |
 | `--no-headers`, `h`, `--headers` | without or with repeated headers |
 | `w`, `ww`, `--width N` | how long lines may be |
@@ -242,8 +244,8 @@ with no build step. A test makes sure the man page lists every option.
 
 ## Limitations
 
-A young project. The rare parts of `ps` are still missing, such as the signal
-and register formats, `-c` and `-q`; see the [roadmap](docs/ROADMAP.md). UDP traffic and Unix sockets are not counted. Flame
+A young project. A few corners of `ps` are still missing, such as sorting with
+`O` and some rare columns; see the [roadmap](docs/ROADMAP.md). UDP traffic and Unix sockets are not counted. Flame
 graphs of scripts show the interpreter. Linux only.
 
 ## Third-party code

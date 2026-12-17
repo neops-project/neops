@@ -65,6 +65,28 @@ pub enum Key {
     Sid,
     Unit,
     Cgroup,
+    /// The scheduling class, by name and by number.
+    Class,
+    Sched,
+    Rtprio,
+    /// The signals waiting, held back, passed over and handled.
+    Pending,
+    Blocked,
+    Ignored,
+    Caught,
+    StackStart,
+    StackPointer,
+    InstructionPointer,
+    /// `TMOUT` and `ALARM`, which Linux has no values for.
+    Unused,
+}
+
+/// The columns that hold a set of signals.
+pub fn is_signals(key: Key) -> bool {
+    matches!(
+        key,
+        Key::Pending | Key::Blocked | Key::Ignored | Key::Caught
+    )
 }
 
 /// The names `-o` knows, with their headers, for `L`.
@@ -162,6 +184,28 @@ const SPECS: &[Spec] = &[
     Spec("session", "SESS", 7, RIGHT, Key::Sid),
     Spec("unit", "UNIT", 31, LEFT, Key::Unit),
     Spec("cgroup", "CGROUP", 27, LEFT, Key::Cgroup),
+    Spec("cls", "CLS", 3, RIGHT, Key::Class),
+    Spec("class", "CLS", 3, LEFT, Key::Class),
+    Spec("policy", "POL", 3, LEFT, Key::Class),
+    Spec("sched", "SCH", 3, RIGHT, Key::Sched),
+    Spec("rtprio", "RTPRIO", 6, RIGHT, Key::Rtprio),
+    Spec("pending", "PENDING", 16, RIGHT, Key::Pending),
+    Spec("sig", "PENDING", 16, RIGHT, Key::Pending),
+    Spec("sig_pend", "SIGNAL", 16, RIGHT, Key::Pending),
+    Spec("blocked", "BLOCKED", 16, RIGHT, Key::Blocked),
+    Spec("sigmask", "BLOCKED", 16, RIGHT, Key::Blocked),
+    Spec("sig_block", "BLOCKED", 16, RIGHT, Key::Blocked),
+    Spec("ignored", "IGNORED", 16, RIGHT, Key::Ignored),
+    Spec("sigignore", "IGNORED", 16, RIGHT, Key::Ignored),
+    Spec("sig_ignore", "IGNORED", 16, RIGHT, Key::Ignored),
+    Spec("caught", "CAUGHT", 16, RIGHT, Key::Caught),
+    Spec("sigcatch", "CAUGHT", 16, RIGHT, Key::Caught),
+    Spec("sig_catch", "CATCHED", 16, RIGHT, Key::Caught),
+    Spec("stackp", "STACKP", 16, RIGHT, Key::StackStart),
+    Spec("esp", "ESP", 16, RIGHT, Key::StackPointer),
+    Spec("eip", "EIP", 16, RIGHT, Key::InstructionPointer),
+    Spec("tmout", "TMOUT", 5, RIGHT, Key::Unused),
+    Spec("alarm", "ALARM", 5, RIGHT, Key::Unused),
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -217,6 +261,10 @@ pub enum Format {
     Memory,
     /// `--context`
     Context,
+    /// `s`
+    Signals,
+    /// `X`
+    Registers,
     /// `-o`
     Custom(Vec<Column>),
 }
@@ -291,6 +339,14 @@ impl Format {
                 columns
             }
             Format::Context => named(&["pid", "context", "command"]),
+            Format::Signals => named(&[
+                "uid", "pid", "pending", "blocked", "ignored", "caught", "stat", "tname",
+                "bsdtime", "command",
+            ]),
+            Format::Registers => named(&[
+                "pid", "stackp", "esp", "eip", "tmout", "alarm", "stat", "tname", "bsdtime",
+                "command",
+            ]),
             Format::Custom(columns) => columns.clone(),
         }
     }
@@ -310,7 +366,7 @@ mod clock {
     pub fn format(seconds: i64, format: &str) -> String {
         assert!(format.ends_with('\0'));
         let mut tm = Tm([0; 128]);
-        let mut text = [0; 64];
+        let mut text = [0; 256];
         // SAFETY: `Tm` is larger than the C library's `struct tm`, and
         // `strftime` writes no more than the length it is given.
         let written = unsafe {
@@ -336,8 +392,9 @@ pub fn of(key: Key) -> Of {
     use Key::*;
     match key {
         Pid | Ppid | Pgid | Sid | Tpgid | Nlwp | Comm | Args | Mem | Rss | Vsz | Sz | Trs | Drs
-        | Tty | Cgroup => Of::Process,
-        Tid | Stat | State | Nice | Pri | Opri | Priority | Psr | Wchan => Of::Thread,
+        | Tty | Cgroup | StackStart => Of::Process,
+        Tid | Stat | State | Nice | Pri | Opri | Priority | Psr | Wchan | Class | Sched
+        | Rtprio | Blocked | Ignored | Caught | StackPointer | InstructionPointer => Of::Thread,
         _ => Of::Either,
     }
 }
@@ -350,6 +407,14 @@ pub struct Context {
     pub true_names: bool,
     /// `e`: the environment behind each command.
     pub environment: bool,
+    /// `S`: what ended children used counts for their parent.
+    pub cumulative: bool,
+    /// `n`: users and groups by number.
+    pub numeric: bool,
+    /// `--signames`: signals by name.
+    pub signal_names: bool,
+    /// `-D`: how `lstart` is written, ending in a zero byte.
+    pub date_format: Option<String>,
     /// The size of a page of memory in KiB.
     page_kib: u64,
     users: HashMap<u32, String>,
@@ -382,18 +447,30 @@ impl Context {
             utf8: locale::utf8(),
             true_names: false,
             environment: false,
+            cumulative: false,
+            numeric: false,
+            signal_names: false,
+            date_format: None,
             page_kib: page_size() / 1024,
             boot: number("/proc/stat", "btime ") as i64,
             now,
         }
     }
 
+    /// Processor time of the process, in clock ticks.
+    fn ticks(&self, p: &Process) -> u64 {
+        p.cpu_ticks + if self.cumulative { p.child_ticks } else { 0 }
+    }
+
     fn user(&self, uid: u32) -> String {
-        let name = self.users.get(&uid).cloned();
+        let name = self.users.get(&uid).filter(|_| !self.numeric).cloned();
         name.unwrap_or_else(|| uid.to_string())
     }
 
     fn group(&self, gid: u32) -> String {
+        if self.numeric {
+            return gid.to_string();
+        }
         let groups = self.groups.get_or_init(process::group_names);
         groups.get(&gid).cloned().unwrap_or_else(|| gid.to_string())
     }
@@ -412,7 +489,7 @@ impl Context {
     fn cpu(&self, p: &Process) -> u64 {
         // Unlike the elapsed time, `ps` does not round the age down here.
         let age = self.uptime.saturating_sub(p.start_time);
-        (p.cpu_ticks * 1000).checked_div(age).unwrap_or(0)
+        (self.ticks(p) * 1000).checked_div(age).unwrap_or(0)
     }
 
     fn memory(&self, p: &Process) -> u64 {
@@ -617,6 +694,48 @@ fn label(p: &Process, utf8: bool) -> String {
     }
 }
 
+/// The short names `ps` has for the scheduling policies.
+fn class(policy: u32) -> &'static str {
+    const CLASSES: [&str; 7] = ["TS", "FF", "RR", "B", "ISO", "IDL", "DLN"];
+    CLASSES.get(policy as usize).copied().unwrap_or("?")
+}
+
+/// A set of signals, one bit for each, as the kernel reports it. For a process
+/// those waiting are the ones sent to it as a whole.
+fn signals(key: Key, p: &Process) -> Option<u64> {
+    let line = match key {
+        Key::Pending if p.thread => "SigPnd",
+        Key::Pending => "ShdPnd",
+        Key::Blocked => "SigBlk",
+        Key::Ignored => "SigIgn",
+        _ => "SigCgt",
+    };
+    let status = read_lossy(&format!("/proc/{}/status", p.tid))?;
+    u64::from_str_radix(process::field(&status, line)?, 16).ok()
+}
+
+/// The signals of a set by name, `-` for none. The first bit is signal 1.
+fn signal_names(mask: u64) -> String {
+    const NAMES: [&str; 31] = [
+        "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV", "USR2",
+        "PIPE", "ALRM", "TERM", "STKFLT", "CHLD", "CONT", "STOP", "TSTP", "TTIN", "TTOU", "URG",
+        "XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "POLL", "PWR", "SYS",
+    ];
+    let names: Vec<String> = (0..64)
+        .filter(|bit| mask & (1 << bit) != 0)
+        .map(|bit| match NAMES.get(bit) {
+            Some(name) => name.to_string(),
+            // The real-time signals have only numbers.
+            None => format!("RT{}", bit + 1),
+        })
+        .collect();
+    if names.is_empty() {
+        "-".to_string()
+    } else {
+        names.join(",")
+    }
+}
+
 /// What `column` shows for `p`.
 pub fn value(column: &Column, p: &Process, context: &Context) -> String {
     let started = |format: &str| clock::format(context.started(p), format);
@@ -646,6 +765,23 @@ pub fn value(column: &Column, p: &Process, context: &Context) -> String {
         Key::Trs => (p.code_bytes / 1024).to_string(),
         Key::Drs => ((p.virtual_kib * 1024).saturating_sub(p.code_bytes) / 1024).to_string(),
         Key::Label => label(p, context.utf8),
+        Key::Class => class(p.policy).to_string(),
+        Key::Sched => p.policy.to_string(),
+        // Only the normal policy has no real-time priority to speak of.
+        Key::Rtprio if p.policy == 0 => "-".to_string(),
+        Key::Rtprio => p.realtime_priority.to_string(),
+        Key::Pending | Key::Blocked | Key::Ignored | Key::Caught => {
+            let mask = signals(column.key, p);
+            match mask {
+                Some(mask) if context.signal_names => signal_names(mask),
+                Some(mask) => format!("{mask:016x}"),
+                None => "-".to_string(),
+            }
+        }
+        Key::StackStart => format!("{:016x}", p.stack_start),
+        Key::StackPointer => format!("{:016x}", p.stack_pointer),
+        Key::InstructionPointer => format!("{:016x}", p.instruction_pointer),
+        Key::Unused => "-".to_string(),
         // These three come padded from `ps`, so a column before them that is
         // too wide cannot take their room.
         Key::Cpu => format!("{:>4}", tenths(context.cpu(p))),
@@ -666,7 +802,7 @@ pub fn value(column: &Column, p: &Process, context: &Context) -> String {
             format!("{days}{hours:02}:{minutes:02}:{seconds:02}")
         }
         Key::BsdTime => {
-            let seconds = p.cpu_ticks / HZ;
+            let seconds = context.ticks(p) / HZ;
             format!("{:>3}:{:02}", seconds / 60, seconds % 60)
         }
         Key::Etime => {
@@ -703,6 +839,9 @@ pub fn value(column: &Column, p: &Process, context: &Context) -> String {
                 started("%H:%M\0")
             }
         }
+        Key::Lstart if context.date_format.is_some() => {
+            started(context.date_format.as_deref().unwrap_or_default())
+        }
         Key::Lstart => started("%a %b %e %H:%M:%S %Y\0"),
         // The other scheduling policies have no niceness.
         Key::Nice => match p.policy {
@@ -735,6 +874,15 @@ fn number(key: Key, p: &Process, context: &Context) -> Option<i64> {
         Key::Opri | Key::Priority => p.priority as i64,
         Key::Sz => p.virtual_kib as i64,
         Key::Tpgid => p.foreground_group,
+        Key::Class | Key::Sched => i64::from(p.policy),
+        Key::Rtprio => i64::from(p.realtime_priority),
+        Key::Pending | Key::Blocked | Key::Ignored | Key::Caught => {
+            signals(key, p).unwrap_or(0) as i64
+        }
+        Key::StackStart => p.stack_start as i64,
+        Key::StackPointer => p.stack_pointer as i64,
+        Key::InstructionPointer => p.instruction_pointer as i64,
+        Key::Unused => 0,
         Key::MajorFaults => p.major_faults as i64,
         Key::MinorFaults => p.minor_faults as i64,
         Key::Trs => p.code_bytes as i64,
@@ -865,6 +1013,31 @@ mod tests {
         ] {
             assert_eq!(format.columns().len(), count, "{format:?}");
         }
+    }
+
+    #[test]
+    fn shows_niceness_only_where_it_counts() {
+        let context = Context::new(HashMap::new());
+        let shown = |name: &str, policy: u32| {
+            let process = Process {
+                policy,
+                ..Process::default()
+            };
+            value(&Column::named(name).unwrap(), &process, &context)
+        };
+        for (policy, nice, realtime) in [(0, "0", "-"), (3, "0", "0"), (5, "-", "0")] {
+            assert_eq!(shown("ni", policy), nice);
+            assert_eq!(shown("rtprio", policy), realtime);
+        }
+    }
+
+    #[test]
+    fn names_signals_and_classes() {
+        assert_eq!(signal_names(0), "-");
+        // The first bit is the first signal.
+        assert_eq!(signal_names(1 << 13 | 1), "HUP,ALRM");
+        assert_eq!(signal_names(1 << 33), "RT34");
+        assert_eq!((class(0), class(5), class(99)), ("TS", "IDL", "?"));
     }
 
     #[test]

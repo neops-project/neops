@@ -103,7 +103,7 @@ fn prints_what_ps_prints() {
     }
     let family = Family::start();
     let p = family.pids.as_str();
-    let formats: [&[&str]; 86] = [
+    let formats: [&[&str]; 106] = [
         &["-p", p],
         &["-f", "-p", p],
         &["u", "-p", p],
@@ -210,6 +210,26 @@ fn prints_what_ps_prints() {
         &["-r", "-p", p],
         &["-s", "999999", "-p", p],
         &["-N", "-e", "-o", "pid"],
+        &["s", "-p", p],
+        &["X", "-p", p],
+        &["-c", "-p", p],
+        &["-cl", "-p", p],
+        &["-cf", "-p", p],
+        &["-Fc", "-p", p],
+        &["-jc", "-p", p],
+        &["l", "-c", "-p", p],
+        &["S", "-p", p],
+        &["-f", "S", "-p", p],
+        &["n", "-p", p],
+        &["nl", "-p", p],
+        &["-f", "n", "-p", p],
+        &["-o", "pid,cls,class,policy,sched,rtprio", "-p", p],
+        &["-o", "pid,pending,blocked,ignored,caught", "-p", p],
+        &["-o", "pid,stackp,esp,eip,alarm,tmout", "-p", p],
+        &["-D", "%F", "-o", "pid,lstart", "-p", p],
+        &["-q", p],
+        &["q", p],
+        &["-q", p, "-f"],
     ];
     let mut differences: Vec<String> = formats.iter().filter_map(|a| same(a).err()).collect();
 
@@ -236,6 +256,81 @@ fn prints_what_ps_prints() {
         &["-f", "-o", "pid", "-p", first],
     ] {
         differences.extend(same(args).err());
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+/// The settings `ps` reads from the environment.
+#[test]
+fn follows_the_settings_of_ps() {
+    if !has_procps() {
+        eprintln!("skipped: no ps from procps to compare with");
+        return;
+    }
+    let family = Family::start();
+    let p = family.pids.as_str();
+    let cases: [(&str, &str, &[&str]); 10] = [
+        ("PS_FORMAT", "pid,comm", &["-p", p]),
+        ("PS_FORMAT", "pid,comm", &["-f", "-p", p]),
+        ("PS_FORMAT", "pid=,user=", &["-p", p]),
+        ("COLUMNS", "30", &["-f", "-p", p]),
+        ("COLUMNS", "30", &["-ww", "-f", "-p", p]),
+        ("LINES", "2", &["--headers", "-p", p]),
+        ("PS_PERSONALITY", "bsd", &["-f", "-p", p]),
+        ("CMD_ENV", "bsd", &["-p", p]),
+        ("PS_PERSONALITY", "linux", &["-f", "-p", p]),
+        ("LIBPROC_HIDE_KERNEL", "1", &["-p", p]),
+    ];
+    let mut differences = Vec::new();
+    for (name, value, args) in cases {
+        let with = |program: &str| {
+            let output = Command::new(program)
+                .args(args)
+                .env(name, value)
+                .output()
+                .expect("run");
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        };
+        let (expected, found) = (with("ps"), with(env!("CARGO_BIN_EXE_neops")));
+        if expected != found {
+            differences.push(format!(
+                "{name}={value} {args:?}\n--- ps\n{expected}--- neops\n{found}"
+            ));
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+/// Idle and batch processes, which show their priorities differently.
+#[test]
+fn shows_other_scheduling_as_ps_does() {
+    if !has_procps() {
+        eprintln!("skipped: no ps from procps to compare with");
+        return;
+    }
+    let mut differences = Vec::new();
+    for policy in ["-i", "-b"] {
+        // Without `chrt` there is nothing to compare.
+        let Ok(mut program) = Command::new("chrt")
+            .args([policy, "0", "sleep", "30"])
+            .spawn()
+        else {
+            return;
+        };
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let pid = program.id().to_string();
+        let formats = [
+            &["-o", "pid,cls,sched,rtprio,ni,pri,stat"][..],
+            &["-l"],
+            &["l"],
+            &["-c"],
+        ];
+        for format in formats {
+            let args = [format, &["-p", &pid]].concat();
+            differences.extend(same(&args).err());
+        }
+        let _ = program.kill();
+        let _ = program.wait();
     }
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }

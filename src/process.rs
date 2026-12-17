@@ -11,6 +11,17 @@ pub struct Process {
     pub pid: u32,
     /// The thread, where one of several is meant; else the same as `pid`.
     pub tid: u32,
+    /// Whether this is one thread of a process and not the process.
+    pub thread: bool,
+    /// Processor time of the children that have ended, in clock ticks.
+    pub child_ticks: u64,
+    /// Where the stack begins, and where it and the program are now. The
+    /// kernel shows the last two only for a process that is dumping core.
+    pub stack_start: u64,
+    pub stack_pointer: u64,
+    pub instruction_pointer: u64,
+    /// 0 unless the process is scheduled in real time.
+    pub realtime_priority: u32,
     pub ppid: u32,
     /// The effective user, whose rights the process has.
     pub uid: u32,
@@ -79,6 +90,11 @@ struct Stat {
     minor_faults: u64,
     major_faults: u64,
     code_bytes: u64,
+    child_ticks: u64,
+    stack_start: u64,
+    stack_pointer: u64,
+    instruction_pointer: u64,
+    realtime_priority: u32,
 }
 
 fn parse_stat(line: &str) -> Option<Stat> {
@@ -109,6 +125,11 @@ fn parse_stat(line: &str) -> Option<Stat> {
         // Not there with very old kernels.
         processor: number(36).unwrap_or(0) as u32,
         policy: number(38).unwrap_or(0) as u32,
+        child_ticks: number(13).unwrap_or(0) + number(14).unwrap_or(0),
+        stack_start: number(25).unwrap_or(0),
+        stack_pointer: number(26).unwrap_or(0),
+        instruction_pointer: number(27).unwrap_or(0),
+        realtime_priority: number(37).unwrap_or(0) as u32,
         utime: number(11)?,
         stime: number(12)?,
         nice: fields.get(16)?.parse().ok()?,
@@ -237,6 +258,10 @@ pub fn read_threads(pid: u32, uptime: f64) -> Vec<Process> {
     entries
         .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
         .filter_map(|tid| read_task(&format!("/proc/{pid}/task/{tid}"), pid, tid, uptime))
+        .map(|thread| Process {
+            thread: true,
+            ..thread
+        })
         .collect()
 }
 
@@ -291,6 +316,7 @@ fn read_task(path: &str, pid: u32, tid: u32, uptime: f64) -> Option<Process> {
     Some(Process {
         pid,
         tid,
+        thread: false,
         ppid: stat.ppid,
         uid,
         real_uid,
@@ -307,6 +333,11 @@ fn read_task(path: &str, pid: u32, tid: u32, uptime: f64) -> Option<Process> {
         processor: stat.processor,
         policy: stat.policy,
         flags: stat.flags,
+        child_ticks: stat.child_ticks,
+        stack_start: stat.stack_start,
+        stack_pointer: stat.stack_pointer,
+        instruction_pointer: stat.instruction_pointer,
+        realtime_priority: stat.realtime_priority,
         minor_faults: stat.minor_faults,
         major_faults: stat.major_faults,
         code_bytes: stat.code_bytes,

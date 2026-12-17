@@ -1,7 +1,7 @@
 //! Prints chosen columns: exactly like `ps` into a pipe, with the look of neops
 //! on a terminal.
 
-use crate::columns::{locale, of, value, Column, Context, Key, Of};
+use crate::columns::{self, locale, of, value, Column, Context, Key, Of};
 use crate::display;
 use crate::process::Process;
 use crate::ui::*;
@@ -144,6 +144,10 @@ fn cut(column: &Column, text: String, last: bool) -> String {
         text
     } else if is_text(column) {
         first(&text, column.width)
+    } else if columns::is_signals(column.key) {
+        // Whole names that leave room for a plus sign.
+        let fit = text.get(..column.width).and_then(|start| start.rfind(','));
+        fit.map_or(text.clone(), |end| format!("{}+", &text[..end]))
     } else if name {
         // Names that do not fit end in a plus sign, as with `ps`.
         first(&text, column.width.saturating_sub(1)) + "+"
@@ -436,6 +440,15 @@ mod tests {
         let lines = plain(&columns, &rows(&processes), &context, &page(Some(5)));
         assert_eq!(lines[0], "    PID COMMAND");
         assert_eq!(lines[1].len(), 15);
+    }
+
+    #[test]
+    fn shortens_signal_names_as_ps_does() {
+        let mut column = Column::named("caught").unwrap();
+        (column.width, column.right) = (27, false);
+        let text = "TRAP,BUS,FPE,KILL,USR1,SEGV,PIPE".to_string();
+        assert_eq!(cut(&column, text.clone(), false), "TRAP,BUS,FPE,KILL,USR1+");
+        assert_eq!(cut(&column, text.clone(), true), text);
     }
 
     #[test]

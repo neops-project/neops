@@ -42,6 +42,7 @@ Which processes:
   -e, -A, --all        all processes
   a  x                 BSD style: of all users; also without a terminal
   -a, -d               all but session leaders; -a also needs a terminal
+  g                    your usual ones too, beside those that are named
   r                    only those that are running
   -N, --deselect       all the others instead
 
@@ -51,6 +52,7 @@ Chosen by list:
   -U, --User <LIST>    by real user
   -C <LIST>            the processes of these programs
       --ppid <LIST>    the children of these processes
+  -q, q, --quick-pid <LIST>  just these, in this order
   -s, --sid <LIST>     the processes of these sessions
   -g <LIST>            by session, or by group if it has names
       --group <LIST>   by effective group
@@ -70,6 +72,12 @@ Which columns:
   c                    commands by name, without arguments
   e                    show the environment behind each command
   Z, -Z, -M, --context the security label
+  s, X                 signals; registers
+  -c                   scheduling class in place of niceness
+  S, --cumulative      count what ended children used
+  n                    users and groups by number
+      --signames       signals by name
+  -D, --date-format <F>  how lstart is written
   L                    list the names there are for -o
 
 Threads:
@@ -229,19 +237,26 @@ fn under<'a>(processes: &'a [Process], threads: &'a [Vec<Process>]) -> Vec<Row<'
 
 /// How the table is laid out, on a terminal `screen` wide or into a pipe.
 fn page(options: &Options, screen: Option<usize>) -> Page {
+    let number = |name: &str| env::var(name).ok()?.parse().ok().filter(|&n| n > 0);
+    // `COLUMNS` stands for the width of the screen, and for one in a pipe.
+    let screen = number("COLUMNS").or(screen);
     let width = match (options.width, screen) {
         (Width::Columns(columns), _) => Some(columns),
         (Width::Screen, screen) => screen,
         (Width::Wide, screen) => screen.map(|columns| columns.max(132)),
         (Width::Unlimited, _) => None,
     };
-    let rows = terminal_size()
-        .filter(|_| screen.is_some())
-        .map(|(_, rows)| rows);
+    let rows = options.rows.or_else(|| number("LINES")).or_else(|| {
+        let terminal = io::stdout().is_terminal();
+        terminal_size().filter(|_| terminal).map(|(_, rows)| rows)
+    });
     Page {
         header: options.headers != Headers::Never,
         // Into a pipe `ps` takes a page to be 24 rows.
-        every: (options.headers == Headers::Repeat).then(|| rows.unwrap_or(24)),
+        // A page of one row holds no processes, so it is not repeated.
+        every: (options.headers == Headers::Repeat)
+            .then(|| rows.unwrap_or(24))
+            .filter(|&rows| rows > 1),
         width,
         // A box around lines that wrap would fall apart.
         frame: options.width == Width::Screen,
@@ -268,6 +283,10 @@ fn run(options: &Options, out: &mut impl Write) -> io::Result<bool> {
     }
 
     let mut processes = process::read_all()?;
+    // As with `ps`, this setting leaves out the threads of the kernel.
+    if env::var_os("LIBPROC_HIDE_KERNEL").is_some() {
+        processes.retain(|p| p.pid != 2 && p.ppid != 2);
+    }
     let mut lines = match &mut monitor {
         Some((columns, monitor)) => {
             dashboard::render(&monitor.snapshot(), &[], &processes, *columns)
@@ -279,8 +298,15 @@ fn run(options: &Options, out: &mut impl Write) -> io::Result<bool> {
     let mut context = columns::Context::new(users.clone());
     context.true_names = options.true_names;
     context.environment = options.environment;
+    context.cumulative = options.cumulative;
+    context.numeric = options.numeric;
+    context.signal_names = options.signal_names;
+    context.date_format = options.date_format.clone();
     let in_tree = options.tree != Tree::None && own_view.is_none();
-    columns::sort(&mut processes, &options.order, in_tree, &context);
+    // `-q` keeps the order in which the processes were named.
+    if options.select.quick.is_none() {
+        columns::sort(&mut processes, &options.order, in_tree, &context);
+    }
 
     match own_view {
         Some(columns) => {
@@ -353,7 +379,13 @@ fn main() -> ExitCode {
         let found = process::group_names().into_iter().find(|g| g.1 == name);
         found.map(|g| g.0)
     };
-    let options = match args::parse(env::args().skip(1), &users, &groups) {
+    let setting = |name: &str| env::var(name).ok();
+    let lookup = args::Lookup {
+        users: &users,
+        groups: &groups,
+        setting: &setting,
+    };
+    let options = match args::parse(env::args().skip(1), &lookup) {
         Ok(options) => options,
         Err(message) => {
             eprintln!("neops: {message}\n\n{HELP}");
@@ -387,6 +419,10 @@ fn main() -> ExitCode {
             }
         }
         return ExitCode::SUCCESS;
+    }
+
+    if let Some(warning) = &options.warning {
+        eprintln!("neops: {warning}");
     }
 
     if options.web_check {
