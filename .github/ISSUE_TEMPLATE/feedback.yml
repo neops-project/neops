@@ -1,0 +1,24 @@
+name: Feedback
+description: "You tried neops: what worked, what was confusing, what is missing"
+labels: [feedback]
+body:
+  - type: textarea
+    id: tried
+    attributes:
+      label: What did you try?
+      description: "Which parts did you use: the list, the task manager, the live web, the city, the tour, the tutorial?"
+    validations:
+      required: true
+  - type: textarea
+    id: liked
+    attributes:
+      label: What worked well?
+  - type: textarea
+    id: missing
+    attributes:
+      label: What was confusing, slow or missing?
+  - type: input
+    id: machine
+    attributes:
+      label: Your machine
+      description: "Distribution, kernel, and whether it is a laptop, desktop, server or virtual machine. Other hardware, such as an AMD or NVIDIA graphics card, is especially welcome."

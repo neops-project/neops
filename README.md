@@ -23,13 +23,13 @@ Install it with one command (x86-64 Linux), then run `neops`:
 
 ```bash
 # Debian, Ubuntu, Mint
-curl -fLo neops.deb https://gitlab.hof-university.de/SvenPetersen/neops/-/releases/permalink/latest/downloads/neops_amd64.deb && sudo apt install ./neops.deb
+curl -fLo neops.deb https://github.com/neops-project/neops/releases/latest/download/neops_amd64.deb && sudo apt install ./neops.deb
 
 # Fedora, RHEL, Rocky, Alma
-sudo dnf install https://gitlab.hof-university.de/SvenPetersen/neops/-/releases/permalink/latest/downloads/neops_x86_64.rpm
+sudo dnf install https://github.com/neops-project/neops/releases/latest/download/neops_x86_64.rpm
 
 # Arch
-git clone https://gitlab.hof-university.de/SvenPetersen/neops.git && cd neops/packaging/arch && makepkg -si
+git clone https://github.com/neops-project/neops.git && cd neops/packaging/arch && makepkg -si
 ```
 
 <p align="center">
@@ -97,7 +97,7 @@ You need Linux and a recent stable [Rust](https://www.rust-lang.org/tools/instal
 (developed with 1.100). There is nothing else to download.
 
 ```bash
-git clone https://gitlab.hof-university.de/SvenPetersen/neops.git
+git clone https://github.com/neops-project/neops.git
 cd neops
 cargo build --release
 
@@ -111,18 +111,18 @@ The city needs a browser with WebGL.
 
 ## Install
 
-From a [release](https://gitlab.hof-university.de/SvenPetersen/neops/-/releases),
+From a [release](https://github.com/neops-project/neops/releases),
 built for x86-64 Linux with glibc 2.28 or newer (Debian 11, Ubuntu 20.04,
 RHEL 8 and everything newer):
 
 ```bash
-sudo apt install ./neops_0.1.0-1_amd64.deb      # Debian, Ubuntu, Mint
-sudo dnf install ./neops-0.1.0-1.x86_64.rpm     # Fedora, RHEL (openSUSE: zypper install)
-tar xzf neops-0.1.0-x86_64-linux.tar.gz         # any other: program, man page, license
+sudo apt install ./neops_amd64.deb              # Debian, Ubuntu, Mint
+sudo dnf install ./neops_x86_64.rpm             # Fedora, RHEL (openSUSE: zypper install)
+tar xzf neops_x86_64-linux.tar.gz               # any other: program, man page, license
 ```
 
-The one-line commands at the top use the latest release, through the fixed
-names `neops_amd64.deb`, `neops_x86_64.rpm` and `neops_x86_64-linux.tar.gz`.
+The files have the same names in every release, so the one-line commands at the
+top always fetch the latest one. `SHA256SUMS` lists their checksums.
 
 On Arch, build the package from [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD)
 with `makepkg -si`. To make releases yourself, see

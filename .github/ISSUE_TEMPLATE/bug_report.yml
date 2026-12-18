@@ -1,0 +1,63 @@
+name: Bug report
+description: Something does not work, or shows something wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what did you see instead?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: neops version
+      description: The output of `neops --version`.
+    validations:
+      required: true
+  - type: input
+    id: distro
+    attributes:
+      label: Distribution and kernel
+      description: For example "Fedora 41, kernel 6.12". The output of `uname -r` helps.
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Which part?
+      options:
+        - ps-like list (neops, neops aux, ...)
+        - task manager (--live)
+        - live web (--web)
+        - city (--serve)
+        - something else
+    validations:
+      required: true
+  - type: dropdown
+    id: root
+    attributes:
+      label: Run as
+      options:
+        - ordinary user
+        - root (sudo)
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How was it installed?
+      options:
+        - .deb
+        - .rpm
+        - Arch package
+        - tarball
+        - built from source
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: >
+        Screenshots help. If they show the city, start it with `neops --serve --anonymous`
+        so that names and addresses are hidden. Please do not paste anything private.

@@ -5,7 +5,7 @@ edition = "2021"
 description = "A small, modern take on ps"
 license = "MIT"
 readme = "README.md"
-repository = "https://gitlab.hof-university.de/SvenPetersen/neops"
+repository = "https://github.com/neops-project/neops"
 authors = ["Sven Petersen"]
 
 [dependencies]

@@ -1,6 +1,6 @@
 # Making a release
 
-Releases are built by GitLab CI from a tag. The files are built on AlmaLinux 8
+Releases are built by GitHub Actions from a tag. The files are built on AlmaLinux 8
 (glibc 2.28), because a program built against an old glibc runs on newer ones
 and not the other way round. That one build serves Debian 11+, Ubuntu 20.04+,
 RHEL 8+, Fedora, openSUSE and Arch. A static musl build is deliberately not
@@ -16,15 +16,13 @@ musl has no translations to give.
 | `neops-<version>-1.x86_64.rpm` | Fedora, RHEL, Alma, openSUSE |
 | `SHA256SUMS` | checksums of the above |
 
-The release gives each file a fixed alias (`neops_amd64.deb`,
-`neops_x86_64.rpm`, `neops_x86_64-linux.tar.gz`, `SHA256SUMS`), so that
-`https://gitlab.hof-university.de/SvenPetersen/neops/-/releases/permalink/latest/downloads/<alias>`
+On the release page the files carry the same names every time
+(`neops_amd64.deb`, `neops_x86_64.rpm`, `neops_x86_64-linux.tar.gz`,
+`SHA256SUMS`), so that
+`https://github.com/neops-project/neops/releases/latest/download/<name>`
 always gives the newest one. The one-line install commands at the top of the
-README rely on that, and on GitLab 15.9 or newer. The project must be visible
-to the people who download.
-
-They are attached to the release under **Deploy → Releases**, and stored in the
-package registry under **Deploy → Package registry**.
+README rely on that. (`packaging/release.sh` itself writes the versioned names
+shown above; the workflow renames copies of them.)
 
 ## Steps
 
@@ -37,11 +35,12 @@ package registry under **Deploy → Package registry**.
    ```
    The tag must read `v` plus the version in `Cargo.toml`; the build stops if
    they differ.
-3. Watch the pipeline under **Build → Pipelines**: `build:x86_64` makes the
-   files and `release` publishes them.
+3. Watch the run under the **Actions** tab: `build` makes the files and
+   `publish` creates the release.
 
-Every push also runs `check` (format, lints, unit tests). To build the files
-without a tag, run the pipeline by hand: **Build → Pipelines → Run pipeline**.
+Every push to `main` and every pull request also runs `ci` (format, lints, unit
+tests). If a release run fails, fix the cause, delete the tag
+(`git push --delete origin v0.2.0`, `git tag -d v0.2.0`) and tag again.
 
 ## Building by hand
 
@@ -57,16 +56,18 @@ ls dist/
 
 ## Arch Linux
 
-`packaging/arch/PKGBUILD` builds from the source of a tag. After tagging, run
+`packaging/arch/PKGBUILD` builds from the source archive of a tag. After tagging, run
 `updpkgsums` in that folder to fill in the checksum and `makepkg -si` to try it.
 To publish it for everyone, upload it to the
 [AUR](https://wiki.archlinux.org/title/AUR_submission_guidelines).
 
 ## Requirements
 
-- A runner that can run Docker images (**Settings → CI/CD → Runners**). The
-  `release` job uses the `release-cli` image from `registry.gitlab.com`; if the
-  runner cannot pull it, create the release by hand in the web interface and
-  upload the files from the `build:x86_64` job's artifacts.
+- GitHub's hosted runners are free for public repositories. The `build` job
+  runs in an `almalinux:8` container on one of them.
+- If the workflow cannot create the release, build by hand (above) and attach
+  the files under **Releases → Draft a new release**, with the names from the
+  table above.
 - Other CPU types, such as `aarch64`, need a runner of that type: copy the
-  `build:x86_64` job, add the runner's tag, and add the files to `release`.
+  `build` job, run it on an ARM runner (GitHub offers `ubuntu-24.04-arm`), and
+  add the files to `publish`.
