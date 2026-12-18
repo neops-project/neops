@@ -84,7 +84,7 @@ You need Linux and a recent stable [Rust](https://www.rust-lang.org/tools/instal
 (developed with 1.100). There is nothing else to download.
 
 ```bash
-git clone https://github.com/<your-name>/neops.git
+git clone https://gitlab.hof-university.de/SvenPetersen/neops.git
 cd neops
 cargo build --release
 
@@ -273,3 +273,7 @@ A young project, for Linux only.
 The city is drawn with [three.js](https://threejs.org), MIT license, included in
 [`src/serve/assets/vendor`](src/serve/assets/vendor) so that nothing is loaded
 from the internet.
+
+## License
+
+neops is released under the [MIT license](LICENSE).
