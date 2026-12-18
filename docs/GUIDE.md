@@ -291,10 +291,13 @@ on a card at the right, with numbers from your own machine under the text.
 | Part           | Stops                                                                 |
 |----------------|-----------------------------------------------------------------------|
 | welcome        | the whole city                                                        |
-| the machine    | processor cores, where core time goes, interrupts, memory and swap, temperatures, graphics processor, battery, drives, network cards, file systems, files in use, other computers, USB devices, kernel drivers |
-| the districts  | system services, applications, desktop session, kernel threads, one building, service strips, open ports, pipes and sockets, graphics rings |
+| the machine    | processor cores, where core time goes, processor power (root mode), interrupts, memory and swap, temperatures, graphics processor, battery, drives, network cards, file systems, files in use, other computers, USB devices, kernel drivers |
+| the districts  | system services, applications, desktop session, kernel threads, one building, names, process numbers, drive traffic of each process, which core runs what, threads, what is closed to you (user mode) or runs as root (root mode), service strips, open ports, pipes and sockets, graphics rings |
 | what moves     | what the colours of the light mean; starts, ends and signals (root mode) |
 | the controls   | the totals, how much to show, looks, moving around, search, the busiest and last minutes, readings and events, the time machine, kernel messages (root mode), the two modes, inspecting and learning |
+
+Every switch in the details menu is shown by some stop, so nothing that the
+`everything` level draws goes unexplained.
 
 Stops for things this computer does not have (no battery, no sensors, no USB
 devices) are left out, and so are those that need root mode when you run as an

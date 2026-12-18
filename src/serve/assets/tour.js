@@ -152,15 +152,35 @@ function sources(state) {
 
 const hot = state => [...state.hw.sensors].sort((a, b) => b.temp - a.temp)[0];
 
-// The program shown close up: the one that holds the most memory.
-function chosenProgram() {
-  return [...programs.values()].filter(p => p.district !== 'kernel' && !p.ghost && p.processes.length)
-    .sort((a, b) => b.rss - a.rss)[0] ?? null;
-}
+// A stop picks the program it talks about once, so that the camera, the lights
+// and the numbers all speak of the same one. The choice is made again at the
+// next stop.
+let picked = new Map();
+const once = (name, find) => {
+  if (!picked.has(name)) picked.set(name, find());
+  return picked.get(name);
+};
 
-const withPorts = () => [...programs.values()].filter(p => p.ports.length && p.district !== 'kernel')
-  .sort((a, b) => b.rss - a.rss)[0] ?? null;
-const withGraphics = () => [...programs.values()].filter(p => p.gpu > 0.2).sort((a, b) => b.gpu - a.gpu)[0] ?? null;
+const everyone = () => [...programs.values()].filter(p => p.district !== 'kernel' && !p.ghost && p.processes.length);
+const driveTraffic = p => p.processes.reduce((n, one) => n + one.read + one.written, 0);
+
+// The program shown close up: the one that holds the most memory.
+const chosenProgram = () => once('chosen', () => everyone().sort((a, b) => b.rss - a.rss)[0] ?? null);
+
+// The one that reads and writes the most just now. The bars stand out better
+// where there are few towers, so those come first; failing any, the biggest.
+const busiestOnDrives = () => once('drives', () => {
+  const busy = everyone().filter(p => driveTraffic(p) > 2048).sort((a, b) => driveTraffic(b) - driveTraffic(a));
+  return busy.find(p => p.processes.length <= 8) ?? busy[0] ?? chosenProgram();
+});
+const busiestOnProcessor = () => once('processor', () => everyone().sort((a, b) => b.cpu - a.cpu)[0] ?? null);
+// A program that is not yours to look into, and one that runs as root.
+const closedOne = () => once('closed', () => everyone().find(p => !p.open && !p.uids.has(app.uid)) ?? null);
+const rootOne = () => once('root', () => everyone().find(p => p.uids.has(0)) ?? null);
+const withPorts = () => once('ports', () => [...programs.values()].filter(p => p.ports.length && p.district !== 'kernel')
+  .sort((a, b) => b.rss - a.rss)[0] ?? null);
+const withGraphics = () => once('graphics', () => [...programs.values()].filter(p => p.gpu > 0.2).sort((a, b) => b.gpu - a.gpu)[0] ?? null);
+const link = () => once('link', aLink);
 const root = () => app.mode === 'root';
 
 // -------------------------------------------------------------- the stops
@@ -202,6 +222,22 @@ const STEPS = [
       'The teal bar on the other side shows how deeply a core sleeps when it has nothing to do.',
     ],
     facts: state => [['task switches', `${count(state.hw.kernel.switches)} a second`]],
+  },
+  {
+    id: 'cpupower', part: 'the machine', title: 'Processor power', show: ['cores', 'cpupower'],
+    exists: () => root() && (reading()?.hw.power ?? []).length > 0,
+    cam: () => { const n = layout().cores; const c = Math.ceil(Math.sqrt(n)); return { at: [0, 1.5, 0], dist: 17 + c * 2.6, az: -14, el: 40 }; },
+    lit: () => { const n = layout().cores; const c = Math.ceil(Math.sqrt(n)); return [['frame', 0, 0, c * 1.75 + 1.5, Math.ceil(n / c) * 1.75 + 1.5]]; },
+    tag: [0, 8.5, 0],
+    text: [
+      'In root mode neops can read how much **electric power** the processor draws, as the processor counts it itself.',
+      'The label above the cores now ends in **watts**, and the machine panel on the left gives the processor, its cores and its graphics part, and the whole machine where it is reported.',
+    ],
+    facts: state => {
+      const watts = new Map(state.hw.power);
+      const of = name => (watts.has(name) ? `${watts.get(name).toFixed(1)} W` : '–');
+      return [['processor', of('package-0')], ['cores', of('core')], ['graphics part', of('uncore')], ...(watts.has('psys') ? [['whole machine', of('psys')]] : [])];
+    },
   },
   {
     id: 'interrupts', part: 'the machine', title: 'Interrupts', show: ['cores', 'interrupts'],
@@ -422,6 +458,88 @@ const STEPS = [
     facts: () => { const p = chosenProgram(); return p ? describe(p).map((line, i) => [['program', 'district', 'whose', 'now'][i], line]) : []; },
   },
   {
+    id: 'names', part: 'the districts', title: 'Names', show: ['names'],
+    cam: 'home', lit: () => [],
+    text: [
+      'Every building and every part of the machine carries its **name**: the program, the drive, the network card. Where two names would cover each other, the more important one stays.',
+      'Come closer and more of them appear. Turn names off under **details** for a quieter picture.',
+    ],
+    facts: () => [['programs', `${everyone().length}`]],
+  },
+  {
+    id: 'pids', part: 'the districts', title: 'Process numbers', show: ['processes', 'pids'],
+    exists: () => chosenProgram() !== null,
+    cam: () => { const p = chosenProgram(); return { at: [p.x, 2, p.z], dist: 17 + Math.min(p.tallest * 0.5, 8), az: -20, el: 36 }; },
+    lit: () => { const p = chosenProgram(); return [['ring', p.x, p.z, 2.2, 2.7]]; },
+    tag: () => { const p = chosenProgram(); return [p.x, p.tallest + 3.5, p.z]; },
+    text: [
+      'Close up, each tower carries a small number: the **process ID**, or PID. It is how the system and every command, such as `kill` or `top`, tell processes apart.',
+      'Only the towers nearest to the camera are numbered, so that the numbers stay readable.',
+    ],
+    facts: () => { const p = chosenProgram(); return p ? [['program', p.name], ['processes', `${p.processes.length}`]] : []; },
+  },
+  {
+    id: 'processio', part: 'the districts', title: 'Drive traffic of each process', show: ['processes', 'processio'],
+    exists: () => busiestOnDrives() !== null,
+    cam: () => { const p = busiestOnDrives(); return { at: [p.x, 1, p.z], dist: 12 + Math.min(p.tallest * 0.5, 8), az: 24, el: 45 }; },
+    lit: () => { const p = busiestOnDrives(); return [['ring', p.x, p.z, 2.2, 2.7]]; },
+    tag: () => { const p = busiestOnDrives(); return [p.x, p.tallest + 3.5, p.z]; },
+    text: [
+      'Beside a tower, a thin bar on the ground shows what that process **reads from drives** (**blue**) and **writes to them** (**orange**) every second. The longer the bar, the more.',
+      'The scale is logarithmic, so that a little and a lot are both visible. Below 1 KiB a second nothing is drawn.',
+    ],
+    facts: () => { const p = busiestOnDrives(); return p ? [['program', p.name], ['drive traffic', `${bytes(driveTraffic(p))}/s`]] : []; },
+  },
+  {
+    id: 'pinning', part: 'the districts', title: 'Which core runs what', show: ['processes', 'pinning', 'cores'],
+    exists: () => (busiestOnProcessor()?.cpu ?? 0) >= 2,
+    cam: () => { const p = busiestOnProcessor(); return { at: [p.x / 2, 0, p.z / 2], dist: 24 + Math.hypot(p.x, p.z) * 0.95, az: 0, el: 48 }; },
+    lit: () => { const p = busiestOnProcessor(); return [['ring', p.x, p.z, 2.2, 2.7]]; },
+    tag: () => { const p = busiestOnProcessor(); return [p.x, p.tallest + 3.5, p.z]; },
+    text: [
+      'A thin **yellow line** joins a busy process to the **processor core** it ran on last. So you see how the work is spread, and how the system moves a process from one core to another.',
+      'Only processes that use at least 2% of a core get a line.',
+    ],
+    facts: () => { const p = busiestOnProcessor(); return p ? [['program', p.name], ['processor', `${Math.round(p.cpu)}%`], ['on core', `${p.core}`]] : []; },
+  },
+  {
+    id: 'threads', part: 'the districts', title: 'Threads of a program', show: ['processes', 'threads'],
+    exists: () => chosenProgram() !== null,
+    cam: () => { const p = chosenProgram(); return { at: [p.x, Math.min(p.tallest / 2, 6), p.z], dist: 17 + p.tallest * 1.1, az: -24, el: 30 }; },
+    lit: () => { const p = chosenProgram(); return [['ring', p.x, p.z, 2.2, 2.7]]; },
+    tag: () => { const p = chosenProgram(); return [p.x, p.tallest + 4, p.z]; },
+    text: [
+      'A process can do several things at once, each in a **thread**. Click a building and its threads circle above it, the busiest nearest the middle.',
+      'Pointing at one tells what it is called and what it is waiting for.',
+    ],
+    hint: 'Try it after the tour: click any building.',
+    facts: () => { const p = chosenProgram(); return p ? [['program', p.name], ['threads', `${p.threads}`]] : []; },
+  },
+  {
+    id: 'closed', part: 'the districts', title: 'What is closed to you', show: ['closed'],
+    exists: () => !root() && closedOne() !== null,
+    cam: () => { const p = closedOne(); return { at: [p.x, 1, p.z], dist: 20, az: 20, el: 40 }; },
+    lit: () => { const p = closedOne(); return [['ring', p.x, p.z, 2.2, 2.7], ['beam', p.x, p.z, 0.4, 7]]; },
+    tag: () => { const p = closedOne(); return [p.x, 5, p.z]; },
+    text: [
+      'A **grey** building belongs to another user, or to the system. You see how much processor and memory it uses, but **not its files or connections**; the system does not tell you.',
+      'To see everything, stop neops and start it again with sudo.',
+    ],
+    facts: () => { const p = closedOne(); return p ? [['program', p.name]] : []; },
+  },
+  {
+    id: 'owners', part: 'the districts', title: 'What runs as root', show: ['owners'],
+    exists: () => root() && rootOne() !== null,
+    cam: () => { const p = rootOne(); return { at: [p.x, 1, p.z], dist: 20, az: 20, el: 40 }; },
+    lit: () => { const p = rootOne(); return [['ring', p.x, p.z, 2.2, 2.7], ['beam', p.x, p.z, 0.4, 7]]; },
+    tag: () => { const p = rootOne(); return [p.x, 5, p.z]; },
+    text: [
+      'A **red edge** on the lot marks a program that runs as **root**, the user who may do anything on the machine.',
+      'What goes wrong in these can do the most harm, so they are the ones to watch.',
+    ],
+    facts: () => { const p = rootOne(); return p ? [['program', p.name]] : []; },
+  },
+  {
     id: 'strips', part: 'the districts', title: 'Strips of one service', show: ['strips', 'totals'],
     exists: () => stripBoxes.length > 0,
     cam: () => over(stripBoxes[0], 0, 50, 16),
@@ -447,16 +565,16 @@ const STEPS = [
   },
   {
     id: 'streets', part: 'the districts', title: 'Pipes and sockets', show: ['streets', 'talk'],
-    exists: () => aLink() !== null,
-    cam: () => { const [a, b] = aLink(); return { at: [(a.x + b.x) / 2, 0, (a.z + b.z) / 2], dist: 24 + Math.hypot(a.x - b.x, a.z - b.z) * 1.25, az: 0, el: 56 }; },
-    lit: () => { const [a, b] = aLink(); return [['ribbon', street(a, b)], ['ring', a.x, a.z, 2, 2.6], ['ring', b.x, b.z, 2, 2.6]]; },
-    tag: () => { const [a, b] = aLink(); return [(a.x + b.x) / 2, 3, (a.z + b.z) / 2]; },
+    exists: () => link() !== null,
+    cam: () => { const [a, b] = link(); return { at: [(a.x + b.x) / 2, 0, (a.z + b.z) / 2], dist: 24 + Math.hypot(a.x - b.x, a.z - b.z) * 1.25, az: 0, el: 56 }; },
+    lit: () => { const [a, b] = link(); return [['ribbon', street(a, b)], ['ring', a.x, a.z, 2, 2.6], ['ring', b.x, b.z, 2, 2.6]]; },
+    tag: () => { const [a, b] = link(); return [(a.x + b.x) / 2, 3, (a.z + b.z) / 2]; },
     text: [
       'Programs talk to each other through **pipes and sockets**, and the **streets** between the lots show who is connected to whom.',
       'Blue dots run along a street when data travels between two programs.',
     ],
-    facts: () => { const found = aLink(); return found ? [['between', `${found[0].name} and ${found[1].name}`]] : []; },
-    demo: () => { const found = aLink(); if (found) for (let i = 0; i < 3; i++) drive(street(found[0], found[1], 0.25), FLOW.talk, 1, i * 0.25); },
+    facts: () => { const found = link(); return found ? [['between', `${found[0].name} and ${found[1].name}`]] : []; },
+    demo: () => { const found = link(); if (found) for (let i = 0; i < 3; i++) drive(street(found[0], found[1], 0.25), FLOW.talk, 1, i * 0.25); },
   },
   {
     id: 'graphics', part: 'the districts', title: 'Graphics rings', show: ['graphics', 'gpuwork', 'power'],
@@ -678,13 +796,10 @@ function fly(step) {
   flyTo(position, target, { seconds: Math.min(1.5 + far / 70, 3.6), lift: Math.min(far / 7, 16) });
 }
 
-// Each stop is a short change behind a veil. The labels fade out and the
-// picture dims; then things are switched and the camera flies; the labels come
-// back when it has arrived. `turn` tells which stop is the latest, so that
-// a stop that was left before it was reached does nothing more.
+// Each stop lets the old lights fade, switches what is shown and flies the
+// camera. `turn` tells which stop is the latest, so that a stop that was left
+// before it was reached does nothing more.
 let turn = 0;
-let arriving = false;
-let settling = null;
 const classes = document.body.classList;
 
 async function go(index, fromDark = false) {
@@ -696,12 +811,10 @@ async function go(index, fromDark = false) {
   const step = list[at];
   visited.add(at);
   user = false;
-  arriving = false;
-  clearTimeout(settling);
   controls.autoRotate = false;
   clearInterval(demoTimer);
+  picked = new Map();
   drawCard();
-  classes.add('hush');
   if (!fromDark) {
     goal = 0;
     tag.wanted = false;
@@ -723,7 +836,6 @@ async function go(index, fromDark = false) {
   }
   fly(step);
   classes.remove('dark');
-  arriving = true;
   if (step.demo) {
     step.demo();
     demoTimer = setInterval(step.demo, 2200);
@@ -770,7 +882,7 @@ export async function start() {
   try { localStorage.setItem(SEEN, '1'); } catch { /* Then the button stays bright. */ }
   // The picture fades to dark while the tour finds out what this computer
   // has. The drivers and USB devices are read once, and asking is quick.
-  classes.add('dark', 'hush');
+  classes.add('dark');
   await Promise.all([Promise.race([loadInventory(), sleep(700)]), sleep(280)]);
   if (mine !== turn) return;
   list = STEPS.filter(step => !step.exists || step.exists());
@@ -794,11 +906,10 @@ export async function stop() {
   leaving = true;
   const mine = ++turn;
   clearTimeout(timer);
-  clearTimeout(settling);
   clearInterval(demoTimer);
   clearInterval(factsTimer);
   controls.autoRotate = false;
-  classes.add('dark', 'hush');
+  classes.add('dark');
   await sleep(280);
   focusOn(null);
   light([]);
@@ -810,7 +921,7 @@ export async function stop() {
   shift();
   view(HOME, allCorners(), { seconds: 0.05 });
   await sleep(200);
-  classes.remove('dark', 'hush');
+  classes.remove('dark');
   leaving = false;
   void mine;
 }
@@ -851,11 +962,6 @@ controls.addEventListener('start', () => { user = true; });
 export function tick(now) {
   if (!app.touring) return;
   glow(now);
-  // Where the camera has arrived, the labels come back.
-  if (arriving && !flying()) {
-    arriving = false;
-    settling = setTimeout(() => classes.remove('hush'), 150);
-  }
-  controls.autoRotate = !flying() && !user && !arriving && Boolean(list[at]) && list[at].cam !== 'home';
+  controls.autoRotate = !flying() && !user && Boolean(list[at]) && list[at].cam !== 'home';
   controls.autoRotateSpeed = 0.7;
 }

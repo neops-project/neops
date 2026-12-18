@@ -2,7 +2,7 @@
 // the clock of the picture.
 
 import * as THREE from './three.module.min.js';
-import { app, key, $, renderer, camera, steer, keepOn, view, visit, render, placeLabels, HOME } from './stage.js';
+import { app, key, $, renderer, camera, steer, keepOn, view, visit, render, placeLabels, moveLabels, HOME } from './stage.js';
 import { programs, towers, setCity, animateCity, top, drawRoads, drawStrips } from './city.js';
 import { setUpDetails, setMode } from './details.js';
 import { pickables as deeper, setDeep, animateDeep } from './deep.js';
@@ -179,9 +179,13 @@ function animate(now) {
     tip(app.hovered, moved.clientX, moved.clientY);
   }
   render(now / 1000);
-  if (now - decluttered > 60) {
+  // Where the labels stand follows the camera at every picture; which of them
+  // are shown is decided twenty times a second.
+  if (now - decluttered > 50) {
     decluttered = now;
     placeLabels();
+  } else {
+    moveLabels();
   }
   if (now - slow > 1000) {
     slow = now;

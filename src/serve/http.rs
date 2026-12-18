@@ -276,6 +276,41 @@ mod tests {
         }
     }
 
+    /// Whatever the details menu can switch on, the tour has to show somewhere,
+    /// or it would leave out what the "everything" level shows.
+    #[test]
+    fn the_tour_covers_every_detail() {
+        let details = include_str!("assets/details.js");
+        let tour = include_str!("assets/tour.js");
+        let groups = details
+            .split("const GROUPS = [")
+            .nth(1)
+            .and_then(|rest| rest.split("const ITEMS").next())
+            .unwrap();
+        // Every stop lists what it needs in `show: [...]`.
+        let shown: String = tour
+            .split("show: [")
+            .skip(1)
+            .map(|rest| rest.split(']').next().unwrap())
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut ids = 0;
+        for part in groups.split("['").skip(1) {
+            // An item reads ['id', 'title', level]; a group ['name', [ ...
+            let Some((id, rest)) = part.split_once('\'') else {
+                continue;
+            };
+            if rest.starts_with(", '") {
+                ids += 1;
+                assert!(
+                    shown.contains(&format!("'{id}'")),
+                    "the tour never shows '{id}'"
+                );
+            }
+        }
+        assert!(ids > 40, "found only {ids} details");
+    }
+
     #[test]
     fn reads_query_values() {
         assert_eq!(value("k=1&name=a%20b%2F%C3%A9", "name").unwrap(), "a b/é");

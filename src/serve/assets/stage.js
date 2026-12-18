@@ -382,17 +382,37 @@ export function drop(one) {
 
 const projected = new THREE.Vector3();
 
+const WIDTH = 6.4;
+
+// Follows the camera: where each label that is shown stands. This is cheap and
+// is done with every picture, so that the labels move as smoothly as the city.
+export function moveLabels() {
+  for (const one of labels) {
+    if (!one.shown) continue;
+    projected.copy(one.at).project(camera);
+    const behind = projected.z >= 1;
+    const width = one.element.textContent.length * WIDTH + 8;
+    const x = behind ? -9999 : (projected.x + 1) / 2 * innerWidth - width / 2;
+    const y = (1 - projected.y) / 2 * innerHeight - 15;
+    one.element.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+  }
+}
+
+// Decides which labels are shown, the more important first, where they do not
+// cover each other. One that is shown already keeps its place against one of
+// nearly the same importance, so that they do not flicker as the city moves.
 export function placeLabels() {
   const taken = [];
   const order = [...labels].filter(one => one.wanted && (app.show.names || one.kind === 'zone' || one.priority >= 900));
-  order.sort((a, b) => b.priority - a.priority);
+  const rank = one => one.priority + (one.shown ? 1.5 : 0);
+  order.sort((a, b) => rank(b) - rank(a));
   const shown = new Set();
   for (const one of order) {
     projected.copy(one.at).project(camera);
     if (projected.z >= 1 || Math.abs(projected.x) > 1.05 || Math.abs(projected.y) > 1.05) continue;
     const x = (projected.x + 1) / 2 * innerWidth;
     const y = (1 - projected.y) / 2 * innerHeight;
-    const width = one.element.textContent.length * 6.4 + 8;
+    const width = one.element.textContent.length * WIDTH + 8;
     const box = [x - width / 2, y - 15, x + width / 2, y];
     if (taken.some(t => box[0] < t[2] && box[2] > t[0] && box[1] < t[3] && box[3] > t[1])) continue;
     taken.push(box);

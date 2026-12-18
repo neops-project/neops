@@ -856,17 +856,25 @@ at the top right, or the key
 .BR H ,
 flies the camera over every part of the city and lights it up, one stop at a
 time, with a card at the right that says what it is and gives the numbers of
-this machine: the processor cores and where their time goes, interrupts,
+this machine: the processor cores and where their time goes, the processor's
+power, interrupts,
 memory and swap, temperatures, graphics processor, battery, drives, network
 cards, file systems, files in use, other computers, USB devices, kernel
-drivers, the four districts, a building, service strips, open ports, streets,
-graphics rings, what the colors of the light mean, and then the controls of
-the page: the totals, details and looks, moving around, search, the panels and
+drivers, the four districts, a building, names, process numbers, the drive
+traffic of each process, which core runs what, threads, what is closed to you or
+runs as root, service strips, open ports, streets, graphics rings, what the
+colors of the light mean, and then the controls of the page: the totals, details and looks, moving around, search, the panels and
 the timeline, the two modes and the inspector.
 .PP
 Parts the computer does not have, such as a battery or temperature sensors, are
 left out, and so are those that exist only in root mode (starts, ends and
-signals, kernel messages) when neops runs as an ordinary user. For each stop
+signals, kernel messages, processor power, the red edge of programs that run as
+root) when neops runs as an ordinary user, and the grey of what is closed to you
+when it runs as root. Every switch under
+.B details
+is shown by some stop, so that nothing the
+.B everything
+level draws goes unexplained. For each stop
 the tour shows what it needs and gives everything back at the end; what you had
 chosen under
 .B details
