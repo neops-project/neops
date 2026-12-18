@@ -122,11 +122,21 @@ uses, its color how busy it is.
 | `1` `2` `3` | calm, normal, everything | `/` | search name, PID, file, `:port` |
 | `I` | inspect the selected program | `F` | follow it |
 | `L` | open the tutorial | `V` | change the look |
+| `H` | take the tour | `Esc` | leave it |
 | `D` | choose details | `P` | hide all panels |
 | `0` `T` | whole city, from above | `space` | pause |
 
 Panels can be folded, closed, resized and enlarged, and the browser remembers
 how you like them.
+
+### Take the tour
+
+New to it? Press the gold **▶ take the tour** button at the top right (or `H`).
+The camera flies over every part of the city in turn, lights it up and says what
+it is, with the numbers of your own machine: processor cores, memory, sensors,
+network cards, drives, file systems, the districts, ports, streets, and then the
+controls of the page. Arrow keys move on, `space` lets it go on by itself, and
+`Esc` leaves. Nothing you had switched on or off is changed.
 
 ## Learn how an operating system works
 

@@ -61,6 +61,7 @@ for (const district of Object.values(DISTRICTS)) {
 function spread(district, width, depth) {
   const x = district.side * (STARTX - SPACING / 2 + width / 2);
   const z = district.front * (STARTZ - SPACING / 2 + depth / 2);
+  district.placed = true;
   for (const part of [district.floor, district.border]) {
     part.visible = true;
     part.scale.set(width, 1, depth);
@@ -234,6 +235,7 @@ export function drawStrips() {
   const district = DISTRICTS.apps;
   const points = [];
   const named = new Set();
+  stripBoxes.length = 0;
   for (let from = 0, to; from < strips.length; from = to) {
     const group = strips[from].rows.size ? strips[from].group : '';
     for (to = from + 1; to < strips.length && strips[to].rows.size && strips[to].group === group; to++);
@@ -241,6 +243,7 @@ export function drawStrips() {
     const rows = Math.max(...strips.slice(from, to).flatMap(s => [...s.rows])) + 1;
     const x = [from, to].map(c => district.side * (STARTX - SPACING / 2 + c * SPACING + (c === from ? 0.12 : -0.12)));
     const z = [0, rows].map(r => district.front * (STARTZ - SPACING / 2 + r * SPACING + (r ? -0.12 : 0.12)));
+    stripBoxes.push({ group, x: (x[0] + x[1]) / 2, z: (z[0] + z[1]) / 2, w: Math.abs(x[1] - x[0]), d: Math.abs(z[1] - z[0]) });
     const corner = (i, j) => new THREE.Vector3(x[i], 0.05, z[j]);
     points.push(corner(0, 0), corner(1, 0), corner(1, 0), corner(1, 1), corner(1, 1), corner(0, 1), corner(0, 1), corner(0, 0));
     if (named.has(group)) continue;
@@ -553,6 +556,30 @@ export const describe = program => [
 ];
 
 export const districtTitle = program => DISTRICTS[program.district].title;
+
+// Where a district lies, for the tour; `placed` tells whether anything stands there.
+export function districtBox(name) {
+  const district = DISTRICTS[name];
+  const { floor } = district;
+  const count = [...programs.values()].filter(p => p.district === name).length;
+  return {
+    title: district.title, color: district.color, placed: Boolean(district.placed), count,
+    x: floor.position.x, z: floor.position.z, w: floor.scale.x, d: floor.scale.z,
+  };
+}
+
+// The frames around the strips of the applications, as last drawn.
+export const stripBoxes = [];
+
+// Two programs that talk to each other through the streets, if there are any.
+export function aLink() {
+  for (const [a, b] of links) {
+    const one = programs.get(a);
+    const other = programs.get(b);
+    if (one && other && one.district !== 'kernel' && other.district !== 'kernel' && one !== other) return [one, other];
+  }
+  return null;
+}
 
 // The corners of everything, for fitting the view.
 export function corners() {

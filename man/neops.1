@@ -74,8 +74,8 @@ draws the machine as an animated graph in the terminal.
 .B the city
 .B \-\-serve
 starts a small web server that shows the machine as a 3D city in a browser,
-with an inspector for single processes and an interactive tutorial on how the
-system works.
+with an inspector for single processes, a guided tour of its parts and an
+interactive tutorial on how the system works.
 .PP
 .B neops
 reads what it shows from
@@ -799,6 +799,9 @@ Inspect the selected program.
 .B P
 Hide or show all panels.
 .TP
+.B H
+Take the tour; leave it again.
+.TP
 .B L
 Open or close the tutorial.
 .TP
@@ -846,6 +849,46 @@ goes back,
 pauses and
 .B Escape
 returns to the city.
+.SS Tour
+The button
+.B take the tour
+at the top right, or the key
+.BR H ,
+flies the camera over every part of the city and lights it up, one stop at a
+time, with a card at the right that says what it is and gives the numbers of
+this machine: the processor cores and where their time goes, interrupts,
+memory and swap, temperatures, graphics processor, battery, drives, network
+cards, file systems, files in use, other computers, USB devices, kernel
+drivers, the four districts, a building, service strips, open ports, streets,
+graphics rings, what the colors of the light mean, and then the controls of
+the page: the totals, details and looks, moving around, search, the panels and
+the timeline, the two modes and the inspector.
+.PP
+Parts the computer does not have, such as a battery or temperature sensors, are
+left out, and so are those that exist only in root mode (starts, ends and
+signals, kernel messages) when neops runs as an ordinary user. For each stop
+the tour shows what it needs and gives everything back at the end; what you had
+chosen under
+.B details
+is neither changed nor saved. The button glows until the tour has been taken
+once.
+.TP
+.BR "\(->" ", " Enter ", " n
+Next stop.
+.TP
+.BR "\(<-" ", " Backspace ", " b
+Back one stop.
+.TP
+.B space
+Go on by itself, as fast as the text can be read, or stop doing so.
+.TP
+.BR Escape ", " H
+Leave the tour. Opening the tutorial leaves it too.
+.PP
+The dots on the card jump to any stop, and
+.B skip part
+goes to the next of the five parts: the welcome, the machine, the districts,
+what moves and the controls.
 .SS Tutorial
 Seventeen chapters on processes, scheduling, threads, locks, deadlock, system
 calls, files, pipes, memory, paging, the network and permissions, with

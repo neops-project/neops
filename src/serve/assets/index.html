@@ -27,6 +27,7 @@
     <button id="mode" class="chip" title="what this mode shows" hidden></button>
     <button id="learn-button" title="learn how the system and neops work (key L)">? learn</button>
     <span id="link" class="chip warn">connecting</span>
+    <button id="tour-button" title="fly over every part of the city and learn what it is (key H)">▶ take the tour</button>
   </div>
   <div class="row">
     <span class="group" id="levels"></span>
@@ -72,6 +73,27 @@
   </div>
   <nav id="learn-chapters"></nav>
   <div id="learn-body"></div>
+</aside>
+<aside id="tour" hidden aria-live="polite">
+  <div class="tour-head">
+    <span class="tour-part" id="tour-part"></span>
+    <span class="space"></span>
+    <span id="tour-count" class="muted"></span>
+    <button id="tour-close" title="leave the tour (key Esc)" aria-label="leave the tour">✕</button>
+  </div>
+  <div id="tour-dots"></div>
+  <div class="tour-body">
+    <h2 id="tour-title"></h2>
+    <div id="tour-text"></div>
+    <dl id="tour-facts" hidden></dl>
+  </div>
+  <div class="tour-foot">
+    <button id="tour-back" title="key ←">← back</button>
+    <button id="tour-auto" title="go on by itself (key space)">▶ auto</button>
+    <button id="tour-skip" title="skip the rest of this part">skip part</button>
+    <span class="space"></span>
+    <button id="tour-next" class="primary" title="key → or Enter">next →</button>
+  </div>
 </aside>
 <div id="notice" hidden></div>
 

@@ -281,6 +281,32 @@ keeps the same made-up name (`address-3`, `hidden-7.pdf`) while neops runs, so
 the city still tells them apart. Names of programs, threads, services and
 devices stay; see the [man page](../man/neops.1) for the exact list.
 
+### Taking the tour
+
+The gold `▶ take the tour` button at the top right, or the key `H`, starts a
+guided flight over the city. Each stop moves the camera there, draws a pulsing
+gold frame, ring or beam around the place, names it with a label and explains it
+on a card at the right, with numbers from your own machine under the text.
+
+| Part           | Stops                                                                 |
+|----------------|-----------------------------------------------------------------------|
+| welcome        | the whole city                                                        |
+| the machine    | processor cores, where core time goes, interrupts, memory and swap, temperatures, graphics processor, battery, drives, network cards, file systems, files in use, other computers, USB devices, kernel drivers |
+| the districts  | system services, applications, desktop session, kernel threads, one building, service strips, open ports, pipes and sockets, graphics rings |
+| what moves     | what the colours of the light mean; starts, ends and signals (root mode) |
+| the controls   | the totals, how much to show, looks, moving around, search, the busiest and last minutes, readings and events, the time machine, kernel messages (root mode), the two modes, inspecting and learning |
+
+Stops for things this computer does not have (no battery, no sensors, no USB
+devices) are left out, and so are those that need root mode when you run as an
+ordinary user. The light at a drive, a network card, a file or a street is
+a demonstration, so that it is visible even when the machine is idle.
+
+Each stop turns on what it needs; at the end, or on leaving, everything is as
+you had it, and only the fact that you took the tour is remembered. Keys: `→` or `Enter` next,
+`←` back, `space` go on by itself, `Esc` or `H` leave. The dots on the card
+jump to any stop, `skip part` to the next part. Opening the tutorial ends the
+tour, and the button glows until you have taken it once.
+
 ### Learning with it
 
 `? learn` in the header, or the key `L`, opens a guide beside the city:

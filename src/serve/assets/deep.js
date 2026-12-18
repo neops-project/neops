@@ -330,6 +330,14 @@ function setDrivers(modules) {
 
 let asked = 0;
 
+// What the inventory has found so far: how many USB devices and drivers, how
+// many interrupt sources stand on the crown, and how far the drivers reach.
+export function inventory() {
+  return { usb: usb.length, drivers: drivers.length, sources: chips.size, rows: Math.ceil(drivers.length / COLUMNS) };
+}
+
+export const loadInventory = () => askInventory();
+
 async function askInventory() {
   asked = performance.now();
   try {

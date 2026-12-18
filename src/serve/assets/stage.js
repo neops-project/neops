@@ -21,6 +21,8 @@ export const app = {
   page: null,
   // Set while the tutorial takes the right side.
   learning: false,
+  // Set during the tour, which also takes the right side.
+  touring: false,
   look: 'normal',
   // What is shown; details.js fills this.
   show: {},
@@ -232,7 +234,7 @@ export function render(time) {
   draw(finish, null);
 }
 
-const guide = () => app.learning ? $('learn').offsetWidth : 0;
+const guide = () => app.learning ? $('learn').offsetWidth : app.touring && !$('tour').hidden ? $('tour').offsetWidth : 0;
 
 // The tutorial and an open card take the right side, so the middle of the
 // picture moves left.
@@ -302,13 +304,17 @@ function fit(direction, corners) {
 
 let flight = null;
 
-export function flyTo(position, to) {
-  flight = { from: camera.position.clone(), at: controls.target.clone(), position, to, t: 0 };
+// `seconds` is how long the flight takes, and `lift` how high it rises on the
+// way, which makes a long flight look like one.
+export function flyTo(position, to, { seconds = 0.625, lift = 0 } = {}) {
+  flight = { from: camera.position.clone(), at: controls.target.clone(), position, to, t: 0, seconds, lift };
 }
 
-export function view(direction, corners) {
+export const flying = () => flight !== null;
+
+export function view(direction, corners, how) {
   const { position, target: to } = fit(direction, corners);
-  flyTo(position, to);
+  flyTo(position, to, how);
 }
 
 // Close to a thing, from where one is looking now.
@@ -323,9 +329,10 @@ renderer.domElement.addEventListener('wheel', () => { flight = null; }, { passiv
 
 export function steer(seconds) {
   if (flight) {
-    flight.t = Math.min(flight.t + seconds * 1.6, 1);
+    flight.t = Math.min(flight.t + seconds / flight.seconds, 1);
     const s = flight.t * flight.t * (3 - 2 * flight.t);
     camera.position.lerpVectors(flight.from, flight.position, s);
+    camera.position.y += flight.lift * Math.sin(Math.PI * s);
     controls.target.lerpVectors(flight.at, flight.to, s);
     if (flight.t === 1) flight = null;
   }

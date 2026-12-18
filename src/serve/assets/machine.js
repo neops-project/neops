@@ -326,7 +326,27 @@ function setTemperatures(sensors, fans) {
   }
 }
 
+let last = null;
+
+// The latest reading, for the tour to quote.
+export const reading = () => last;
+
+// Where the parts of the machine stand, and which of them this computer has.
+export function layout() {
+  const where = (map, part = 'mesh') => [...map.values()].map(one => one[part].position.clone());
+  return {
+    cores: cores.filter(Boolean).length,
+    drives: where(drives),
+    cards: where(cards),
+    mounts: where(mounts, 'filled'),
+    sensors: where(thermometers),
+    gpu: graphics ? new THREE.Vector3(0, 0, 19) : null,
+    battery: battery ? new THREE.Vector3(0, 0, 24.5) : null,
+  };
+}
+
 export function setMachine(state, send) {
+  last = state;
   const hw = state.hw;
   setCores(state.cores, hw.cores, hw.interrupts);
   setMemory({ ...hw.memory, swapTotal: state.memory.swapTotal, swapUsed: state.memory.swapUsed });

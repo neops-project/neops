@@ -9,7 +9,7 @@ use std::time::Duration;
 use super::{detail, hardware, learn, person, rights, Asked, Shared};
 
 /// The page and its parts, which are built into neops.
-const FILES: [(&str, &str, &str); 19] = [
+const FILES: [(&str, &str, &str); 20] = [
     ("/", "text/html", include_str!("assets/index.html")),
     ("/style.css", "text/css", include_str!("assets/style.css")),
     ("/main.js", SCRIPT, include_str!("assets/main.js")),
@@ -25,6 +25,7 @@ const FILES: [(&str, &str, &str); 19] = [
     ("/views.js", SCRIPT, include_str!("assets/views.js")),
     ("/flame.js", SCRIPT, include_str!("assets/flame.js")),
     ("/learn.js", SCRIPT, include_str!("assets/learn.js")),
+    ("/tour.js", SCRIPT, include_str!("assets/tour.js")),
     ("/lessons.js", SCRIPT, include_str!("assets/lessons.js")),
     ("/sims.js", SCRIPT, include_str!("assets/sims.js")),
     ("/layout.js", SCRIPT, include_str!("assets/layout.js")),
@@ -257,6 +258,22 @@ mod tests {
         let foreign = "GET / HTTP/1.1\r\nHost: 127.0.0.1:7\r\nOrigin: http://evil.example\r\n\r\n";
         assert!(!is_local(&request(foreign), 7));
         assert!(parse("POST / HTTP/1.1\r\n\r\n").is_none());
+    }
+
+    /// A script that is imported but not in the table would be answered with
+    /// "not found", and the page would stay empty.
+    #[test]
+    fn serves_every_imported_script() {
+        let served = |name: &str| FILES.iter().any(|(path, _, _)| *path == format!("/{name}"));
+        for (path, _, body) in FILES.iter().filter(|(_, kind, _)| *kind == SCRIPT) {
+            for part in body.split("from './").skip(1) {
+                let name = part.split('\'').next().unwrap();
+                assert!(
+                    served(name) || name == "three.module.min.js" || name == "OrbitControls.js",
+                    "{path} imports ./{name}, which is not served"
+                );
+            }
+        }
     }
 
     #[test]

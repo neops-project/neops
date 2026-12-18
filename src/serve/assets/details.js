@@ -69,6 +69,9 @@ export function setMode(mode) {
 }
 
 let changed = () => {};
+// While the tour shows things, what is shown is not the user's choice and is
+// not kept.
+let lent = false;
 
 export function setShown(id, on) {
   app.show[id] = on;
@@ -91,8 +94,27 @@ function apply(whole) {
   panels();
   for (const [i, button] of [...$('levels').children].entries()) button.classList.toggle('on', level() === i);
   for (const box of $('menu').querySelectorAll('input')) box.checked = app.show[box.dataset.id];
-  try { if (app.mode) localStorage.setItem(`${STORED}.${app.mode}`, JSON.stringify(app.show)); } catch { /* See above. */ }
+  try { if (app.mode && !lent) localStorage.setItem(`${STORED}.${app.mode}`, JSON.stringify(app.show)); } catch { /* See above. */ }
   changed(whole);
+}
+
+// The calm level and these things besides, for the tour; `null` gives back
+// what the user had chosen.
+let chosen = null;
+
+export function lend(ids) {
+  if (ids === null) {
+    if (chosen) Object.assign(app.show, chosen);
+    chosen = null;
+    lent = false;
+    apply(false);
+    return;
+  }
+  chosen ??= { ...app.show };
+  lent = true;
+  Object.assign(app.show, preset(0));
+  for (const item of ITEMS) if (available(item) && ids.includes(item[0])) app.show[item[0]] = true;
+  apply(false);
 }
 
 export function setLevel(i) {

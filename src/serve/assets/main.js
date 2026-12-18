@@ -10,6 +10,7 @@ import { pickables as machine, setMachine, animateMachine } from './machine.js';
 import { files, hosts, happen, work, send, setPeers, drawConnections, drawLog, animateTraffic, clearThings } from './traffic.js';
 import { connectTimeline, tell, playOn, draw as drawTimeline } from './timeline.js';
 import './learn.js';
+import { tick as tourTick } from './tour.js';
 import './layout.js';
 import { select, updatePanels, remember, forget, tip, showCard, showMode, positionOf, allCorners } from './hud.js';
 
@@ -169,6 +170,7 @@ function animate(now) {
   animateMachine(now, seconds, camera);
   animateDeep(now, seconds);
   animateTraffic(now, seconds, camera);
+  tourTick(now);
   // What is under the pointer changes while the city moves.
   if (moved && !pressed && now - pointed > 80) {
     pointed = now;

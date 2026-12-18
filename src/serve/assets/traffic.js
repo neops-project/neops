@@ -154,7 +154,7 @@ export function send(from, to, color, size = 1, delay = 0, seconds = 1.3) {
 }
 
 // A dot running through the streets.
-function drive(path, color, size, delay, seconds = 1.6) {
+export function drive(path, color, size, delay, seconds = 1.6) {
   const lengths = [0];
   for (let i = 1; i < path.length; i++) lengths.push(lengths[i - 1] + path[i].distanceTo(path[i - 1]));
   return add({ path, lengths, color: new THREE.Color(color), size, seconds, t: -delay / seconds });

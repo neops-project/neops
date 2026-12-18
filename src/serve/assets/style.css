@@ -373,15 +373,15 @@ body.bare { --foot: 0px !important; --line: 0px !important; }
   border-left: 1px solid #2a3a5c;
 }
 body.root #learn { top: 66px; }
-body.learning #inspector { right: var(--guide); }
-body.learning #card, body.learning #klog-box { right: calc(var(--guide) + 8px); }
-body.learning #timeline, body.learning footer { right: var(--guide); }
-body.learning footer { overflow: hidden; white-space: nowrap; }
+:is(body.learning, body.touring) #inspector { right: var(--guide); }
+:is(body.learning, body.touring) #card, :is(body.learning, body.touring) #klog-box { right: calc(var(--guide) + 8px); }
+:is(body.learning, body.touring) #timeline, :is(body.learning, body.touring) footer { right: var(--guide); }
+:is(body.learning, body.touring) footer { overflow: hidden; white-space: nowrap; }
 @media (max-width: 1700px) {
-  body.learning #page-rights { grid-template-columns: 1fr 1fr; grid-template-rows: repeat(2, minmax(0, 1fr)); }
-  body.learning #page-flame { grid-template-columns: var(--cols, minmax(0, 1fr) 210px); }
-  body.learning #page-rights .grip-col { display: none; }
-  body.learning .thread { grid-template-columns: 76px 1fr 32px; }
+  :is(body.learning, body.touring) #page-rights { grid-template-columns: 1fr 1fr; grid-template-rows: repeat(2, minmax(0, 1fr)); }
+  :is(body.learning, body.touring) #page-flame { grid-template-columns: var(--cols, minmax(0, 1fr) 210px); }
+  :is(body.learning, body.touring) #page-rights .grip-col { display: none; }
+  :is(body.learning, body.touring) .thread { grid-template-columns: 76px 1fr 32px; }
 }
 
 .learn-head { display: flex; align-items: center; gap: 8px; padding: 7px 12px; }
@@ -504,15 +504,15 @@ body.learning footer { overflow: hidden; white-space: nowrap; }
 #grip-left { left: calc(var(--left, 270px) + 9px); }
 body:not(:has(#left > section:not([hidden]))) #grip-left { display: none; }
 #grip-card { right: calc(var(--card, 400px) + 9px); }
-body.learning #grip-card { right: calc(var(--card, 400px) + var(--guide) + 9px); }
+:is(body.learning, body.touring) #grip-card { right: calc(var(--card, 400px) + var(--guide) + 9px); }
 body:has(#card[hidden]) #grip-card { display: none; }
 #grip-guide { display: none; right: calc(var(--guide) - 3px); bottom: 0; z-index: 6; }
-body.learning #grip-guide { display: block; }
+:is(body.learning, body.touring) #grip-guide { display: block; }
 #grip-klog { display: none; }
 body:has(#klog-box:not([hidden])) #grip-klog { display: block; right: calc(var(--klog, 370px) + 9px); top: auto; height: 90px; }
-body.learning:has(#klog-box:not([hidden])) #grip-klog { right: calc(var(--klog, 370px) + var(--guide) + 9px); }
+:is(body.learning, body.touring):has(#klog-box:not([hidden])) #grip-klog { right: calc(var(--klog, 370px) + var(--guide) + 9px); }
 .edge.grip-y { left: 0; right: 0; height: 6px; cursor: row-resize; bottom: calc(var(--foot, 28px) + var(--history, 60px) - 3px); }
-body.learning .edge.grip-y { right: var(--guide); }
+:is(body.learning, body.touring) .edge.grip-y { right: var(--guide); }
 body:has(#timeline[hidden]) #grip-history { display: none; }
 
 #inspector .page { position: relative; }
@@ -529,3 +529,78 @@ body:has(#timeline[hidden]) #grip-history { display: none; }
 #panels-menu label { cursor: pointer; }
 #panels-menu input { margin-right: 6px; }
 #panels-menu button { margin-top: 3px; }
+
+/* The tour: a card on the right, like the guide, and gold marks on the page. */
+#tour-button {
+  color: #ffd45e;
+  border-color: #6b561f;
+  background: rgba(255, 212, 94, 0.08);
+  font-weight: 600;
+  margin-left: 4px;
+}
+#tour-button:hover { background: rgba(255, 212, 94, 0.2); color: #fff; }
+body.touring #tour-button { background: #6b561f; color: #fff; }
+#tour-button.new { animation: tour-ask 1.8s ease-in-out infinite; }
+@keyframes tour-ask {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 212, 94, 0); }
+  50% { box-shadow: 0 0 10px 2px rgba(255, 212, 94, 0.55); }
+}
+
+#tour {
+  position: fixed;
+  top: 64px;
+  right: 0;
+  bottom: 0;
+  width: var(--guide);
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  background: #0a0f1e;
+  border-left: 1px solid #6b561f;
+}
+body.root #tour { top: 66px; }
+.tour-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px 4px; }
+.tour-part { color: #ffd45e; text-transform: uppercase; letter-spacing: 0.14em; font-size: 10px; }
+#tour-dots { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 12px 8px; border-bottom: 1px solid #1c2842; }
+#tour-dots button { width: 9px; height: 9px; min-width: 0; padding: 0; border-radius: 50%; background: #1b2744; border: 1px solid #2a3a5c; }
+#tour-dots button.gap { margin-left: 6px; }
+#tour-dots button.done { background: #6b561f; border-color: #8a7230; }
+#tour-dots button.on { background: #ffd45e; border-color: #ffd45e; box-shadow: 0 0 6px #ffd45e; }
+.tour-body { overflow: auto; flex: 1; padding: 12px 14px 16px; font-size: 13px; line-height: 1.6; }
+.tour-body h2 { font-size: 17px; color: #fff; text-transform: none; letter-spacing: 0; margin-bottom: 10px; }
+.tour-body p { margin-bottom: 9px; color: #c9d4ec; }
+.tour-body strong { color: #ffe9a8; }
+.tour-hint { color: #7fb0ff !important; font-size: 12px; }
+#tour-facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin-top: 12px; padding-top: 10px; border-top: 1px solid #1c2842; font-size: 12px; }
+#tour-facts dt { color: #66779a; }
+#tour-facts dd { color: #e8eefb; margin: 0; overflow-wrap: anywhere; }
+.tour-foot { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-top: 1px solid #1c2842; }
+.tour-foot button { padding: 3px 10px; }
+.tour-foot button:disabled { opacity: 0.35; cursor: default; }
+.tour-foot button.primary { background: #6b561f; border-color: #ffd45e; color: #fff; font-weight: 600; padding: 3px 14px; }
+.tour-foot button.primary:hover { background: #8a7230; }
+
+.label.tour {
+  font-size: 12px;
+  font-weight: 600;
+  color: #1a1305;
+  background: #ffd45e;
+  box-shadow: 0 0 12px rgba(255, 212, 94, 0.7);
+  z-index: 3;
+}
+
+.tour-focus {
+  outline: 2px solid #ffd45e;
+  outline-offset: 2px;
+  border-radius: 4px;
+  animation: tour-pulse 1.4s ease-in-out infinite;
+  position: relative;
+  z-index: 3;
+}
+@keyframes tour-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 212, 94, 0.5); }
+  50% { box-shadow: 0 0 14px 3px rgba(255, 212, 94, 0.6); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #tour-button.new, .tour-focus { animation: none; }
+}
