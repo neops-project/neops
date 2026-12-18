@@ -275,6 +275,10 @@ both on your machine.
 The program uses the Rust standard library only; the page is plain JavaScript
 with no build step. A test makes sure the man page lists every option.
 
+neops was written with the help of an AI assistant, [Claude](https://claude.com)
+by Anthropic, used through Claude Code. The commits carry no co-author line for
+it; this is where it is said.
+
 ## Limitations
 
 A young project, for Linux only.
