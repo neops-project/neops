@@ -7,6 +7,10 @@ license = "MIT"
 readme = "README.md"
 repository = "https://github.com/neops-project/neops"
 authors = ["Sven Petersen"]
+keywords = ["ps", "process", "task-manager", "system-monitor", "linux"]
+categories = ["command-line-utilities", "os::linux-apis"]
+# The screenshots stay in the repository; crates.io shows them from there.
+exclude = [".github/", "docs/images/"]
 
 [dependencies]
 
