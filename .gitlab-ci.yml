@@ -81,13 +81,17 @@ release:
       links:
         - name: "neops-${VERSION}-x86_64-linux.tar.gz (any distribution)"
           url: "$PACKAGE_URL/$VERSION/neops-${VERSION}-x86_64-linux.tar.gz"
+          filepath: "/neops_x86_64-linux.tar.gz"
           link_type: package
         - name: "neops_${VERSION}-1_amd64.deb (Debian, Ubuntu)"
           url: "$PACKAGE_URL/$VERSION/neops_${VERSION}-1_amd64.deb"
+          filepath: "/neops_amd64.deb"
           link_type: package
         - name: "neops-${VERSION}-1.x86_64.rpm (Fedora, RHEL, openSUSE)"
           url: "$PACKAGE_URL/$VERSION/neops-${VERSION}-1.x86_64.rpm"
+          filepath: "/neops_x86_64.rpm"
           link_type: package
         - name: "SHA256SUMS"
           url: "$PACKAGE_URL/$VERSION/SHA256SUMS"
+          filepath: "/SHA256SUMS"
           link_type: other

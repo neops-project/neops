@@ -19,6 +19,19 @@ Rust · Linux · no external crates · changes nothing unless you ask it to
 the whole system as it moves, and teaches how an operating system works, with
 your own computer as the example.
 
+Install it with one command (x86-64 Linux), then run `neops`:
+
+```bash
+# Debian, Ubuntu, Mint
+curl -fLo neops.deb https://gitlab.hof-university.de/SvenPetersen/neops/-/releases/permalink/latest/downloads/neops_amd64.deb && sudo apt install ./neops.deb
+
+# Fedora, RHEL, Rocky, Alma
+sudo dnf install https://gitlab.hof-university.de/SvenPetersen/neops/-/releases/permalink/latest/downloads/neops_x86_64.rpm
+
+# Arch
+git clone https://gitlab.hof-university.de/SvenPetersen/neops.git && cd neops/packaging/arch && makepkg -si
+```
+
 <p align="center">
 <img src="docs/images/tour.gif" width="100%"
      alt="A tour of neops: the process list, the task manager, memory map, system map and live web in a terminal, then the 3D city, the inspector and the tutorial in a browser">
@@ -104,9 +117,12 @@ RHEL 8 and everything newer):
 
 ```bash
 sudo apt install ./neops_0.1.0-1_amd64.deb      # Debian, Ubuntu, Mint
-sudo dnf install ./neops-0.1.0-1.x86_64.rpm     # Fedora, RHEL, openSUSE
+sudo dnf install ./neops-0.1.0-1.x86_64.rpm     # Fedora, RHEL (openSUSE: zypper install)
 tar xzf neops-0.1.0-x86_64-linux.tar.gz         # any other: program, man page, license
 ```
+
+The one-line commands at the top use the latest release, through the fixed
+names `neops_amd64.deb`, `neops_x86_64.rpm` and `neops_x86_64-linux.tar.gz`.
 
 On Arch, build the package from [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD)
 with `makepkg -si`. To make releases yourself, see

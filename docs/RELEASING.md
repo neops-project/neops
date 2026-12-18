@@ -16,6 +16,13 @@ musl has no translations to give.
 | `neops-<version>-1.x86_64.rpm` | Fedora, RHEL, Alma, openSUSE |
 | `SHA256SUMS` | checksums of the above |
 
+The release gives each file a fixed alias (`neops_amd64.deb`,
+`neops_x86_64.rpm`, `neops_x86_64-linux.tar.gz`, `SHA256SUMS`), so that
+`https://gitlab.hof-university.de/SvenPetersen/neops/-/releases/permalink/latest/downloads/<alias>`
+always gives the newest one. The one-line install commands at the top of the
+README rely on that, and on GitLab 15.9 or newer. The project must be visible
+to the people who download.
+
 They are attached to the release under **Deploy → Releases**, and stored in the
 package registry under **Deploy → Package registry**.
 
