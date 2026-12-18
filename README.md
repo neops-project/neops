@@ -30,6 +30,9 @@ sudo dnf install https://github.com/neops-project/neops/releases/latest/download
 
 # Arch
 git clone https://github.com/neops-project/neops.git && cd neops/packaging/arch && makepkg -si
+
+# Any distribution with Rust installed (builds from source; no man page)
+cargo install neops
 ```
 
 <p align="center">
@@ -123,6 +126,10 @@ tar xzf neops_x86_64-linux.tar.gz               # any other: program, man page, 
 
 The files have the same names in every release, so the one-line commands at the
 top always fetch the latest one. `SHA256SUMS` lists their checksums.
+
+With Rust installed, `cargo install neops` builds the program from
+[crates.io](https://crates.io/crates/neops) on any distribution. It installs
+only the program, not the man page.
 
 On Arch, build the package from [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD)
 with `makepkg -si`. To make releases yourself, see

@@ -1,7 +1,8 @@
 # Maintainer: Sven Petersen
 #
-# Builds neops from the source of a tagged release. After tagging, fill in the
-# checksum with `updpkgsums` (from pacman-contrib) and test with `makepkg -si`.
+# Builds neops from the source of a tagged release. For a new release, raise
+# pkgver, fill in the checksum with `updpkgsums` (from pacman-contrib) and test
+# with `makepkg -si`.
 pkgname=neops
 pkgver=0.1.0
 pkgrel=1
@@ -12,7 +13,7 @@ license=('MIT')
 depends=('glibc' 'gcc-libs')
 makedepends=('cargo')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('051c24beb32ee48a9c146acff1d51f835bbc287e8f35d52520812d9d4ad149aa')
 
 prepare() {
   cd "$pkgname-$pkgver"
