@@ -98,6 +98,22 @@ The city needs a browser with WebGL.
 
 ## Install
 
+From a [release](https://gitlab.hof-university.de/SvenPetersen/neops/-/releases),
+built for x86-64 Linux with glibc 2.28 or newer (Debian 11, Ubuntu 20.04,
+RHEL 8 and everything newer):
+
+```bash
+sudo apt install ./neops_0.1.0-1_amd64.deb      # Debian, Ubuntu, Mint
+sudo dnf install ./neops-0.1.0-1.x86_64.rpm     # Fedora, RHEL, openSUSE
+tar xzf neops-0.1.0-x86_64-linux.tar.gz         # any other: program, man page, license
+```
+
+On Arch, build the package from [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD)
+with `makepkg -si`. To make releases yourself, see
+[`docs/RELEASING.md`](docs/RELEASING.md).
+
+Or from the source you built above:
+
 ```bash
 sudo install -Dm755 target/release/neops /usr/local/bin/neops
 sudo install -Dm644 man/neops.1 /usr/local/share/man/man1/neops.1

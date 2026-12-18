@@ -358,7 +358,13 @@ mod tests {
     #[cfg(target_arch = "x86_64")]
     fn tells_what_a_thread_is_waiting_in() {
         use std::process::{Command, Stdio};
-        let mut child = Command::new("cat").stdin(Stdio::piped()).spawn().unwrap();
+        // The shell's own `read` waits in the call `read`; a newer `cat` would
+        // use `splice` on a pipe.
+        let mut child = Command::new("sh")
+            .args(["-c", "read line"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(200));
         let readable = fs::read(format!("/proc/{}/syscall", child.id())).is_ok();
         let fields = read(child.id()).unwrap();

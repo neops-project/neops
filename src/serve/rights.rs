@@ -473,7 +473,12 @@ mod tests {
         let seen = fs::read_link("/proc/1/ns/mnt").is_ok_and(|l| !l.as_os_str().is_empty());
         if !seen {
             let found = read(1);
-            assert!(found.contains("is hidden from you"), "{found}");
+            // In a container, the filter on kernel calls may still be seen and
+            // is then named; otherwise it is said that nothing can be told.
+            assert!(
+                found.contains("is hidden from you") || found.contains("Fenced in:"),
+                "{found}"
+            );
             assert!(!found.contains("its own view of"), "{found}");
         }
     }
