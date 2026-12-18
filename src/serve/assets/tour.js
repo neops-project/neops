@@ -703,11 +703,10 @@ async function go(index, fromDark = false) {
   drawCard();
   classes.add('hush');
   if (!fromDark) {
-    classes.add('dip');
     goal = 0;
     tag.wanted = false;
     focusOn(null);
-    await sleep(320);
+    await sleep(220);
   }
   if (!app.touring || mine !== turn) return;
   lend(step.show ?? []);
@@ -723,7 +722,7 @@ async function go(index, fromDark = false) {
     tag.at.set(...place);
   }
   fly(step);
-  classes.remove('dip', 'dark');
+  classes.remove('dark');
   arriving = true;
   if (step.demo) {
     step.demo();
@@ -758,10 +757,6 @@ function play() {
 
 // ------------------------------------------------------------ start and stop
 
-// Everything any stop needs; for a moment all of it is on, so that each stop
-// can tell whether this computer has what it shows.
-const NEEDED = [...new Set(STEPS.flatMap(step => step.show ?? []))];
-
 export async function start() {
   if (app.touring) return;
   if (app.inspecting) closeInspector();
@@ -773,17 +768,12 @@ export async function start() {
   app.touring = true;
   $('tour-button').classList.remove('new');
   try { localStorage.setItem(SEEN, '1'); } catch { /* Then the button stays bright. */ }
-  // Behind a dark picture, everything is switched on for a moment, so that
-  // each stop can tell whether this computer has what it shows.
+  // The picture fades to dark while the tour finds out what this computer
+  // has. The drivers and USB devices are read once, and asking is quick.
   classes.add('dark', 'hush');
-  await sleep(380);
+  await Promise.all([Promise.race([loadInventory(), sleep(700)]), sleep(280)]);
   if (mine !== turn) return;
-  lend(NEEDED);
-  // The drivers and USB devices are read once, and the districts need a
-  // moment to be laid out.
-  await Promise.all([Promise.race([loadInventory(), sleep(1500)]), sleep(1300)]);
-  if (mine !== turn) return;
-  list = STEPS.filter(step => (!step.exists || step.exists()) && (!step.ui || step.ui.some(selector => seenOnPage(selector).length)));
+  list = STEPS.filter(step => !step.exists || step.exists());
   visited = new Set();
   playing = false;
   $('tour').hidden = false;
@@ -809,7 +799,7 @@ export async function stop() {
   clearInterval(factsTimer);
   controls.autoRotate = false;
   classes.add('dark', 'hush');
-  await sleep(380);
+  await sleep(280);
   focusOn(null);
   light([]);
   tag.wanted = false;
@@ -820,7 +810,7 @@ export async function stop() {
   shift();
   view(HOME, allCorners(), { seconds: 0.05 });
   await sleep(200);
-  classes.remove('dark', 'hush', 'dip');
+  classes.remove('dark', 'hush');
   leaving = false;
   void mine;
 }

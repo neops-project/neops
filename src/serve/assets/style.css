@@ -605,13 +605,12 @@ body.root #tour { top: 66px; }
   #tour-button.new, .tour-focus { animation: none; }
 }
 
-/* The tour changes the picture behind a veil: the labels go first and come back
-   when the camera has arrived, and the picture dims while things are switched. */
+/* In the tour the labels go first and come back when the camera has arrived;
+   the picture fades to dark only when the tour begins and ends. */
 #scene { transition: opacity 0.6s ease; }
 #labels { transition: opacity 0.7s ease; }
 body.hush #labels { opacity: 0; transition-duration: 0.25s; }
-body.dip #scene { opacity: 0.3; transition-duration: 0.3s; }
-body.dark #scene, body.dark #labels { opacity: 0; transition-duration: 0.35s; }
+body.dark #scene, body.dark #labels { opacity: 0; transition-duration: 0.25s; }
 .tour-body.swap { animation: tour-in 0.45s ease; }
 @keyframes tour-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
