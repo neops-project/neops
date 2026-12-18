@@ -466,5 +466,5 @@ then `TIME`, then the small bars. These are neops's own columns; for those of
 
 ## Not yet done
 
-A few corners of `ps` are still missing, such as the rarer `PS_PERSONALITY`
-manners; see the [roadmap](ROADMAP.md).
+The rarer `PS_PERSONALITY` manners of `ps` and the columns that test `ps`
+itself are not supported.

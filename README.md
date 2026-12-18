@@ -263,8 +263,8 @@ with no build step. A test makes sure the man page lists every option.
 
 A young project, for Linux only.
 
-- A few corners of `ps` are still missing, such as the rarer `PS_PERSONALITY`
-  manners; see the [roadmap](docs/ROADMAP.md).
+- The rarer `PS_PERSONALITY` manners of `ps` and the columns that test `ps`
+  itself are not supported.
 - The live web does not count UDP traffic or Unix sockets.
 - Flame graphs of scripts show the interpreter.
 
