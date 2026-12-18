@@ -238,9 +238,15 @@ const guide = () => app.learning ? $('learn').offsetWidth : app.touring && !$('t
 
 // The tutorial and an open card take the right side, so the middle of the
 // picture moves left.
+// The picture is moved aside to make room for a card or the guide. It slides
+// there, so that opening a card does not make the city jump.
+let offset = 0;
+let wanted = 0;
+const settle = () => camera.setViewOffset(innerWidth, innerHeight, offset, 0, innerWidth, innerHeight);
+
 export function shift() {
   const card = $('card').hidden ? 0 : Math.min($('card').offsetWidth + 16, innerWidth / 2);
-  camera.setViewOffset(innerWidth, innerHeight, (card + guide()) / 2, 0, innerWidth, innerHeight);
+  wanted = (card + guide()) / 2;
 }
 
 function resize() {
@@ -251,6 +257,8 @@ function resize() {
   finish.uniforms.pixels.value.copy(size).divideScalar(renderer.getPixelRatio());
   camera.aspect = innerWidth / innerHeight;
   shift();
+  offset = wanted;
+  settle();
 }
 addEventListener('resize', resize);
 resize();
@@ -328,6 +336,11 @@ renderer.domElement.addEventListener('pointerdown', () => { flight = null; });
 renderer.domElement.addEventListener('wheel', () => { flight = null; }, { passive: true });
 
 export function steer(seconds) {
+  if (offset !== wanted) {
+    offset += (wanted - offset) * (1 - Math.exp(-seconds * 8));
+    if (Math.abs(wanted - offset) < 0.5) offset = wanted;
+    settle();
+  }
   if (flight) {
     flight.t = Math.min(flight.t + seconds / flight.seconds, 1);
     const s = flight.t * flight.t * (3 - 2 * flight.t);

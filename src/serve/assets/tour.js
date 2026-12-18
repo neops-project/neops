@@ -4,7 +4,7 @@
 // given back at the end.
 
 import * as THREE from './three.module.min.js';
-import { app, $, element, scene, camera, controls, label, flyTo, flying, view, HOME, bytes, count, FLOW } from './stage.js';
+import { app, $, element, scene, camera, controls, label, flyTo, flying, view, shift, HOME, bytes, count, FLOW } from './stage.js';
 import { programs, districtBox, stripBoxes, aLink, describe, street } from './city.js';
 import { reading, layout } from './machine.js';
 import { inventory, loadInventory } from './deep.js';
@@ -29,7 +29,11 @@ scene.add(marks);
 let fades = [];
 let beams = [];
 let pings = [];
-let shownAt = 0;
+// How much the lights shine, and how much they should: they fade rather than
+// switch.
+let level = 0;
+let goal = 1;
+let lastGlow = 0;
 
 function flat(geometry, base) {
   const material = new THREE.MeshBasicMaterial({
@@ -95,12 +99,16 @@ function light(shapes) {
     else if (kind === 'beam') beam(...numbers);
     else if (kind === 'ribbon') ribbon(numbers[0]);
   }
-  shownAt = performance.now();
+  level = 0;
+  goal = 1;
 }
 
 // Brings the lights up slowly and lets them breathe.
 function glow(now) {
-  const rise = Math.min((now - shownAt) / 700, 1);
+  const seconds = Math.min(Math.max(now - lastGlow, 0) / 1000, 0.1);
+  lastGlow = now;
+  level += (goal - level) * Math.min(seconds * (goal ? 3.5 : 10), 1);
+  const rise = level;
   const breath = 0.72 + 0.28 * Math.sin(now / 280);
   for (const { material, base } of fades) material.opacity = base * rise * breath;
   for (const material of beams) material.uniforms.strength.value = 0.5 * rise * breath;
@@ -623,6 +631,10 @@ function drawFacts() {
 
 function drawCard() {
   const step = list[at];
+  const body = document.querySelector('.tour-body');
+  body.classList.remove('swap');
+  void body.offsetWidth;
+  body.classList.add('swap');
   $('tour-part').textContent = step.part;
   $('tour-count').textContent = `${at + 1} of ${list.length}`;
   $('tour-title').textContent = step.title;
@@ -666,19 +678,42 @@ function fly(step) {
   flyTo(position, target, { seconds: Math.min(1.5 + far / 70, 3.6), lift: Math.min(far / 7, 16) });
 }
 
-async function go(index) {
+// Each stop is a short change behind a veil. The labels fade out and the
+// picture dims; then things are switched and the camera flies; the labels come
+// back when it has arrived. `turn` tells which stop is the latest, so that
+// a stop that was left before it was reached does nothing more.
+let turn = 0;
+let arriving = false;
+let settling = null;
+const classes = document.body.classList;
+
+async function go(index, fromDark = false) {
   clearTimeout(timer);
   if (index < 0) index = 0;
   if (index >= list.length) return stop();
+  const mine = ++turn;
   at = index;
   const step = list[at];
-  lend(step.show ?? []);
   visited.add(at);
   user = false;
+  arriving = false;
+  clearTimeout(settling);
   controls.autoRotate = false;
+  clearInterval(demoTimer);
+  drawCard();
+  classes.add('hush');
+  if (!fromDark) {
+    classes.add('dip');
+    goal = 0;
+    tag.wanted = false;
+    focusOn(null);
+    await sleep(320);
+  }
+  if (!app.touring || mine !== turn) return;
+  lend(step.show ?? []);
   // Panels that were just switched on need a moment to appear.
   if (step.ui) await sleep(60);
-  if (!app.touring || list[at] !== step) return;
+  if (!app.touring || mine !== turn) return;
   focusOn(step.ui);
   light(step.lit ? step.lit() : []);
   const place = typeof step.tag === 'function' ? step.tag() : step.tag;
@@ -688,8 +723,8 @@ async function go(index) {
     tag.at.set(...place);
   }
   fly(step);
-  drawCard();
-  clearInterval(demoTimer);
+  classes.remove('dip', 'dark');
+  arriving = true;
   if (step.demo) {
     step.demo();
     demoTimer = setInterval(step.demo, 2200);
@@ -734,43 +769,60 @@ export async function start() {
   if (app.followed) follow(app.followed);
   select(null);
   toggleMenu(false);
+  const mine = ++turn;
   app.touring = true;
   $('tour-button').classList.remove('new');
   try { localStorage.setItem(SEEN, '1'); } catch { /* Then the button stays bright. */ }
-  view(HOME, allCorners(), { seconds: 1.6, lift: 6 });
+  // Behind a dark picture, everything is switched on for a moment, so that
+  // each stop can tell whether this computer has what it shows.
+  classes.add('dark', 'hush');
+  await sleep(380);
+  if (mine !== turn) return;
   lend(NEEDED);
   // The drivers and USB devices are read once, and the districts need a
   // moment to be laid out.
   await Promise.all([Promise.race([loadInventory(), sleep(1500)]), sleep(1300)]);
-  if (!app.touring) return;
+  if (mine !== turn) return;
   list = STEPS.filter(step => (!step.exists || step.exists()) && (!step.ui || step.ui.some(selector => seenOnPage(selector).length)));
   visited = new Set();
   playing = false;
-  lastCam = null;
   $('tour').hidden = false;
-  document.body.classList.add('touring');
+  classes.add('touring');
   drawDots();
   factsTimer = setInterval(drawFacts, 1000);
-  dispatchEvent(new Event('resize'));
-  go(0);
+  shift();
+  // The whole city is the first view; it is taken up in one go, unseen.
+  lastCam = 'home';
+  view(HOME, allCorners(), { seconds: 0.05 });
+  go(0, true);
 }
 
-export function stop() {
-  if (!app.touring) return;
+let leaving = false;
+
+export async function stop() {
+  if (!app.touring || leaving) return;
+  leaving = true;
+  const mine = ++turn;
   clearTimeout(timer);
+  clearTimeout(settling);
   clearInterval(demoTimer);
   clearInterval(factsTimer);
-  app.touring = false;
   controls.autoRotate = false;
-  document.body.classList.remove('touring');
-  $('tour').hidden = true;
+  classes.add('dark', 'hush');
+  await sleep(380);
   focusOn(null);
   light([]);
   tag.wanted = false;
   lend(null);
   $('tour').hidden = true;
-  dispatchEvent(new Event('resize'));
-  view(HOME, allCorners(), { seconds: 2.2, lift: 8 });
+  classes.remove('touring');
+  app.touring = false;
+  shift();
+  view(HOME, allCorners(), { seconds: 0.05 });
+  await sleep(200);
+  classes.remove('dark', 'hush', 'dip');
+  leaving = false;
+  void mine;
 }
 
 $('tour-button').onclick = () => (app.touring ? stop() : start());
@@ -809,6 +861,11 @@ controls.addEventListener('start', () => { user = true; });
 export function tick(now) {
   if (!app.touring) return;
   glow(now);
-  controls.autoRotate = !flying() && !user && Boolean(list[at]) && list[at].cam !== 'home';
+  // Where the camera has arrived, the labels come back.
+  if (arriving && !flying()) {
+    arriving = false;
+    settling = setTimeout(() => classes.remove('hush'), 150);
+  }
+  controls.autoRotate = !flying() && !user && !arriving && Boolean(list[at]) && list[at].cam !== 'home';
   controls.autoRotateSpeed = 0.7;
 }
