@@ -17,3 +17,16 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --bins
+
+  # Keeps rust-version in Cargo.toml true: builds and tests with that version.
+  oldest-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test with the oldest supported Rust
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          echo "rust-version is $version"
+          rustup toolchain install "$version" --profile minimal
+          cargo +"$version" build --locked
+          cargo +"$version" test --locked --bins

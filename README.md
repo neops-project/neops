@@ -12,12 +12,21 @@
 
 <p align="center">
 <b>See what your Linux machine is really doing.</b><br>
+A <code>ps</code> you can pipe, a task manager, and your whole machine as a 3D city.<br>
 Rust · Linux · no external crates · changes nothing unless you ask it to
 </p>
 
 **neops** starts where `ps` stops. It lists your processes, manages them, draws
 the whole system as it moves, and teaches how an operating system works, with
 your own computer as the example.
+
+<p align="center">
+<img src="docs/images/tour.gif" width="100%"
+     alt="A tour of neops: the process list, the task manager, memory map, system map and live web in a terminal, then the 3D city, the inspector and the tutorial in a browser">
+</p>
+
+<p align="center"><sub>Recorded on a demo machine with made-up programs; the city runs with
+<a href="#anonymous-mode"><code>--anonymous</code></a>.</sub></p>
 
 Install it with one command (x86-64 Linux), then run `neops`:
 
@@ -35,13 +44,18 @@ git clone https://github.com/neops-project/neops.git && cd neops/packaging/arch 
 cargo install neops
 ```
 
-<p align="center">
-<img src="docs/images/tour.gif" width="100%"
-     alt="A tour of neops: the process list, the task manager, memory map, system map and live web in a terminal, then the 3D city, the inspector and the tutorial in a browser">
-</p>
+**Is it safe to try?**
 
-<p align="center"><sub>Recorded on a demo machine with made-up programs; the city runs with
-<a href="#anonymous-mode"><code>--anonymous</code></a>.</sub></p>
+- **It only reads.** Nothing changes unless you end, freeze or renice a process
+  in the task manager, and it asks first.
+- **One program, nothing else.** Built from the Rust standard library only, with
+  no other crates. It loads nothing from the internet and sends nothing anywhere.
+- **The city stays on your machine.** It listens on `127.0.0.1` only, behind a
+  key that changes at every start, and nothing can be changed from the browser.
+- **`sudo` is optional.** It adds other users' processes and kernel events. The
+  release files can be checked against `SHA256SUMS`.
+
+More in [Root mode and safety](#root-mode-and-safety).
 
 ```
       /proc        /sys       fanotify      tracing        perf
@@ -94,10 +108,30 @@ The city (`neops --serve`).
 | ![The relations of a web server: the database, browser and cache it exchanges data with](docs/images/relations.png) | ![The tutorial beside the city](docs/images/tutorial.png) |
 | who a process exchanges data with | learning beside the running machine |
 
+## How it compares
+
+[htop](https://htop.dev), [btop](https://github.com/aristocratos/btop) and
+[procs](https://github.com/dalance/procs) are good tools with years of use
+behind them. neops overlaps with them and adds a few things they do not do.
+
+| | neops | htop | btop | procs |
+|---|---|---|---|---|
+| `ps` options, and the same output as `ps` in a pipe | yes | no | no | own format |
+| Interactive task manager | yes | yes | yes | watch mode |
+| Graphs of processors, memory, drives, network | yes | meters | yes | no |
+| Live graph of programs, files and connections | yes | no | no | no |
+| 3D view, process inspector, OS tutorial in the browser | yes | no | no | no |
+| Runs on | Linux | Linux, macOS, BSDs | Linux, macOS, BSDs | Linux, macOS, Windows, FreeBSD |
+| Packaged by distributions | not yet | yes | yes | many |
+
+For a light monitor that runs everywhere, htop and btop are the safer choice.
+neops is for seeing how the pieces of a Linux system fit together, and for
+replacing `ps` in your scripts without changing them.
+
 ## Quick start
 
-You need Linux and a recent stable [Rust](https://www.rust-lang.org/tools/install)
-(developed with 1.100). There is nothing else to download.
+You need Linux and [Rust](https://www.rust-lang.org/tools/install) 1.93 or newer.
+There is nothing else to download.
 
 ```bash
 git clone https://github.com/neops-project/neops.git
@@ -297,6 +331,9 @@ both on your machine.
 
 The program uses the Rust standard library only; the page is plain JavaScript
 with no build step. A test makes sure the man page lists every option.
+
+To report a problem, share feedback or send a change, see
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 neops was written with the help of an AI assistant, [Claude](https://claude.com)
 by Anthropic, used through Claude Code. The commits carry no co-author line for

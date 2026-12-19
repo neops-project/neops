@@ -2,6 +2,8 @@
 name = "neops"
 version = "0.1.0"
 edition = "2021"
+# The oldest Rust that builds neops; the CI checks it.
+rust-version = "1.93"
 description = "A small, modern take on ps"
 license = "MIT"
 readme = "README.md"
