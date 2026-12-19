@@ -56,7 +56,5 @@ printed address.
 - Run `cargo fmt`, `cargo clippy` and `cargo test` before you send it.
 - If you change what neops prints, compare it with `ps` where that makes sense.
 - Contributions are under the MIT license, like the rest of the project.
-
-<!-- TODO(maintainer): decide on AI-assisted contributions and replace this
-     comment, for example: "Code written with an AI assistant is welcome if you
-     say so in the pull request and have read and tested every line." -->
+- However a change was written, by hand or with tools, the same rules apply:
+  you understand it, you have tested it, and you can explain it in the review.
